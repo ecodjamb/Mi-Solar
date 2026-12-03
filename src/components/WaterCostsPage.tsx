@@ -16,7 +16,6 @@ import {
   Pencil,
   Save,
   Sparkles,
-  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -488,8 +487,6 @@ export default function WaterCostsPage({
   );
   const [readingModel, setReadingModel] = useState("");
   const [readingBusy, setReadingBusy] = useState(false);
-  const [deletingReadingId, setDeletingReadingId] = useState<number | null>(null);
-  const [closeValue, setCloseValue] = useState("");
   const [openDraft, setOpenDraft] = useState({
     periodStart: formatSiteDate(),
     expectedCloseDate: addDays(formatSiteDate(), 30),
@@ -1088,35 +1085,6 @@ export default function WaterCostsPage({
     }
   }
 
-  async function closePeriod() {
-    if (!dashboard?.period) return;
-    setReadingBusy(true);
-    setError("");
-    try {
-      await api(`devices/${deviceSn}/water-periods/close`, {
-        method: "POST",
-        body: JSON.stringify({
-          periodId: dashboard.period.id,
-          closingReadingM3: Number(closeValue),
-          readingAt: new Date().toISOString(),
-        }),
-      });
-      setCloseValue("");
-      setMessage(
-        "Mes cerrado: consumo consolidado en el historial y nuevo período abierto automáticamente.",
-      );
-      await reload();
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "No fue posible cerrar el período.",
-      );
-    } finally {
-      setReadingBusy(false);
-    }
-  }
-
   async function saveSettings() {
     if (!settingsDraft) return;
     setSettingsBusy(true);
@@ -1145,55 +1113,6 @@ export default function WaterCostsPage({
       );
     } finally {
       setSettingsBusy(false);
-    }
-  }
-
-  async function removeBill(bill: WaterBill) {
-    if (
-      !window.confirm(
-        `¿Eliminar definitivamente la cuenta de ${monthLabel(billMonth(bill))} y sus fotografías?`,
-      )
-    )
-      return;
-    setError("");
-    try {
-      await api(`devices/${deviceSn}/water-bills/${bill.id}`, {
-        method: "DELETE",
-      });
-      setMessage("Cuenta de agua eliminada de la base de datos.");
-      await reload();
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "No fue posible eliminar la cuenta.",
-      );
-    }
-  }
-
-  async function removeReading(reading: WaterReading) {
-    if (
-      !window.confirm(
-        `¿Eliminar definitivamente la lectura de ${m3(reading.readingM3, 3)} del ${dateTimeLabel(reading.readingAt)}${reading.hasPhoto ? " y su fotografía" : ""}?`,
-      )
-    )
-      return;
-    setDeletingReadingId(reading.id);
-    setError("");
-    try {
-      await api(`devices/${deviceSn}/water-meter/readings/${reading.id}`, {
-        method: "DELETE",
-      });
-      setMessage("Lectura eliminada. Los diferenciales y la proyección fueron recalculados.");
-      await reload();
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "No fue posible eliminar la lectura.",
-      );
-    } finally {
-      setDeletingReadingId(null);
     }
   }
 
@@ -1627,7 +1546,7 @@ export default function WaterCostsPage({
           </div>
         ) : null}
         <div className="water-current-details is-always-open">
-          <h3 className="water-current-details-title">Detalles, fotos y cierre del mes</h3>
+          <h3 className="water-current-details-title">Detalles y fotos del período</h3>
           {period ? (
             <>
               <div className="water-period-meta">
@@ -1742,16 +1661,6 @@ export default function WaterCostsPage({
                           </em>
                         ) : null}
                       </div>
-                      <button
-                        className="water-reading-delete"
-                        type="button"
-                        disabled={deletingReadingId === reading.id}
-                        onClick={() => void removeReading(reading)}
-                        aria-label={`Eliminar lectura ${m3(reading.readingM3, 3)}`}
-                        title="Eliminar lectura"
-                      >
-                        <Trash2 />
-                      </button>
                       </article>
                     );
                   })}
@@ -1770,30 +1679,6 @@ export default function WaterCostsPage({
                   </footer>
                 </section>
               ) : null}
-              <section className="water-close-period is-always-open">
-                <h3>Cerrar este período</h3>
-                <p>
-                  El cierre deja registrada la última lectura. La boleta oficial
-                  se podrá subir después.
-                </p>
-                <div>
-                  <input
-                    type="number"
-                    min={period.openingReadingM3}
-                    step="0.001"
-                    value={closeValue}
-                    onChange={(event) => setCloseValue(event.target.value)}
-                    placeholder="Lectura final en m³"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void closePeriod()}
-                    disabled={!closeValue || readingBusy}
-                  >
-                    Confirmar cierre
-                  </button>
-                </div>
-              </section>
             </>
           ) : (
             <div className="water-open-period">
@@ -1963,7 +1848,7 @@ export default function WaterCostsPage({
         <div>
           <small>Archivo de cuentas de agua</small>
           <h2>Subir boleta</h2>
-          <p>Agrega la nueva boleta justo antes de revisar las cuentas mensuales guardadas.</p>
+          <p>Guarda la boleta de Aguas Andinas para cerrar el período facturado y abrir el siguiente.</p>
         </div>
         <button type="button" onClick={() => billOpen ? closeBillEditor() : setCaptureChooser("bill")} disabled={billBusy}>
           {billOpen ? <X /> : <FilePlus2 />}
@@ -2616,12 +2501,6 @@ export default function WaterCostsPage({
                   <div className="water-bill-actions">
                     <button className="edit" onClick={() => editBill(bill)}>
                       <Pencil /> Editar cuenta
-                    </button>
-                    <button
-                      className="danger"
-                      onClick={() => void removeBill(bill)}
-                    >
-                      <Trash2 /> Eliminar
                     </button>
                   </div>
                 </footer>

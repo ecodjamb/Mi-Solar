@@ -493,45 +493,6 @@ export async function openWaterPeriod(deviceSn, input) {
   return normalizePeriod(rows?.[0]);
 }
 
-export async function closeWaterPeriod(deviceSn, input) {
-  const siteId = await ensureSite(deviceSn);
-  const rows = await rest(`water_meter_periods?id=eq.${Number(input.periodId)}&site_id=eq.${siteId}&status=eq.open&select=*&limit=1`) || [];
-  const period = rows[0];
-  if (!period) throw Object.assign(new Error('El período abierto no existe.'), { status: 404 });
-  const closing = Number(input.closingReadingM3);
-  if (!Number.isFinite(closing) || closing < 0) throw Object.assign(new Error('La lectura de cierre no es válida.'), { status: 400 });
-  const readingAt = input.readingAt || new Date().toISOString();
-  if (!Number.isFinite(Date.parse(readingAt))) throw Object.assign(new Error('La fecha de cierre no es válida.'), { status: 400 });
-  await saveWaterReading(deviceSn, { periodId: period.id, readingAt, readingM3: closing, source: 'closing', notes: 'Lectura de cierre del período' });
-  const closedDate = todayChile(new Date(readingAt));
-  const updated = await rest(`water_meter_periods?id=eq.${period.id}`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ status: 'closed', actual_close_date: closedDate, closing_reading_m3: closing, updated_at: new Date().toISOString() }) });
-
-  const month = billingMonth(closedDate, closedDate);
-  const existingBill = await rest(`water_bills?site_id=eq.${siteId}&billing_month=eq.${month}&select=id,source&limit=1`) || [];
-  if (!existingBill[0]) {
-    const periodReadingRows = await rest(`water_meter_readings?site_id=eq.${siteId}&period_id=eq.${period.id}&select=*&order=reading_at.desc&limit=500`) || [];
-    const normalizedPeriod = normalizePeriod(period);
-    const normalizedReadings = periodReadingRows.map(normalizeReading);
-    const consumed = calculateWaterConsumptionAcrossMeterCycles(normalizedPeriod, normalizedReadings);
-    const meterWasReplaced = normalizedReadings.some((reading) => reading.isMeterChange);
-    await rest('water_bills?on_conflict=site_id,billing_month', {
-      method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({
-        site_id: siteId, billing_month: month, period_start: period.period_start, period_end: closedDate,
-        previous_reading_m3: meterWasReplaced ? null : Number(period.opening_reading_m3), current_reading_m3: meterWasReplaced ? null : closing,
-        reading_difference_m3: consumed, deductible_m3: null, billed_m3: consumed,
-        consumption_status: 'actual', estimate_method: 'meter-period-readings', amount_clp: 0,
-        charge_items: [], source: 'meter-period', ai_extraction: { meterWasReplaced, closingReadingM3: closing, classification: { status: 'actual', method: 'meter-period-readings', reason: meterWasReplaced ? 'Período consolidado sumando ambos medidores sin mezclar sus contadores.' : 'Período cerrado con lecturas inicial y final guardadas en Mi Solar.' } },
-        updated_at: new Date().toISOString()
-      })
-    });
-  }
-
-  const nextDates = waterPeriodFromBill(closedDate);
-  const nextRows = await rest('water_meter_periods', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ site_id: siteId, period_start: nextDates.periodStart, expected_close_date: nextDates.expectedCloseDate, opening_reading_m3: closing, status: 'open' }) });
-  return { ...normalizePeriod(updated?.[0]), nextPeriod: normalizePeriod(nextRows?.[0]) };
-}
-
 export async function saveWaterReading(deviceSn, reading, image = null, ai = null) {
   const siteId = await ensureSite(deviceSn);
   const period = reading.periodId ? { id: Number(reading.periodId) } : await ensureOpenWaterPeriod(deviceSn);

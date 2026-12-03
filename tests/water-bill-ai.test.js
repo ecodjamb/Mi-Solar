@@ -4,6 +4,9 @@ import { reconcileWaterBill, validateWaterBillDocuments } from '../server/waterB
 import { calculateWaterConsumptionAcrossMeterCycles, calculateWaterProjection, classifyWaterConsumption, deleteWaterReading, normalizeWaterReadingM3, waterPeriodFromBill } from '../server/waterCosts.js';
 
 const waterUi = readFileSync(new URL('../src/components/WaterCostsPage.tsx', import.meta.url), 'utf8');
+const waterApi = readFileSync(new URL('../api/index.js', import.meta.url), 'utf8');
+assert.doesNotMatch(waterUi, /Confirmar cierre|water-reading-delete|removeBill\(bill\)/);
+assert.doesNotMatch(waterApi, /water-periods\\\/close|closeWaterPeriod/);
 assert.doesNotMatch(waterUi, /Proyección por historial/, 'Aguas no debe mostrar una proyección histórica duplicada.');
 assert.match(waterUi, /projection\.consumedM3 \* \(settingsDraft\?\.unitServiceRateClp \|\| projection\.unitServiceRateClp\)/, 'El consumo a la fecha debe incluir el valor editable del m³.');
 assert.match(waterUi, /Valor del metro cúbico de agua/, 'Aguas debe mostrar una celda editable para el valor del m³.');

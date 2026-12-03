@@ -1,3 +1,7 @@
+# Mi Solar v8.80.3
+
+- Aguas cierra el período al guardar la boleta y retira los botones de eliminación de lecturas y boletas.
+
 # Mi Solar v8.80.2
 
 - Monitor calcula solar acumulado, energía desde red y carga/entrega de batería con la cobertura horaria real de cada bloque respaldado, igual que el acumulado canónico de Mi Solar.
