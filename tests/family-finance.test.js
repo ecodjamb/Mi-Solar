@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { dueToday, expenseReviewRecipient, pendingScheduleDates } from '../server/familyFinance.js';
+import { createExpenseMovement, dueToday, expenseReviewRecipient, pendingScheduleDates } from '../server/familyFinance.js';
 import { validateFinancialImage } from '../server/financialReceiptAi.js';
 
 const image = { name: 'comprobante.jpg', dataUrl: 'data:image/jpeg;base64,YQ==' };
@@ -35,15 +35,54 @@ assert.match(familyServer, /allowance_ended/);
 assert.match(familyServer, /sendFamilyPushThrottled/);
 assert.match(familyServer, /expense_review_user/);
 assert.match(familyServer, /expense\.created_and_approved/);
-assert.match(familyServer, /Registro automático: reflejado al guardar/);
 assert.doesNotMatch(familyServer, /expense_pending_admin/);
-assert.match(familyServer, /privateFamilyMovementCreateIdempotent/);
-assert.match(familyServer, /input\.idempotencyKey\|\|crypto\.randomUUID/);
-assert.match(familyServer, /if\(created\?\.duplicate\).*removeStored.*return created/s);
-assert.match(familyServer, /movementCreateFlights/);
-assert.match(familyServer, /missingIdempotentMovementRpc/);
-assert.match(familyServer, /movement_type: marker/);
-assert.match(familyServer, /createMovementOnce\(session, payload, idempotencyKey\)/);
+assert.doesNotMatch(familyServer, /movement_type: marker/);
+assert.match(familyServer, /familyDb\('movement_create', payload\)/);
+const atomicPosting = fs.readFileSync(new URL('../supabase/migrations/20261206180306_family_movement_atomic_posting.sql', import.meta.url), 'utf8');
+assert.match(atomicPosting, /on conflict \(created_by,account_id,idempotency_key\).*do nothing/);
+assert.match(atomicPosting, /'duplicate',true/);
+assert.match(atomicPosting, /p_payload->>'currency','approved'/);
+
+// Exercise a family member submitting a manual expense and retrying an income with a receipt.
+const originalFetch = globalThis.fetch;
+const movements = new Map();
+let duplicateReceiptCleanups = 0;
+let audits = 0;
+Object.assign(process.env, { SUPABASE_URL: 'https://example.invalid', SUPABASE_PUBLISHABLE_KEY: 'test', MISOLAR_DB_KEY: 'test' });
+globalThis.fetch = async (url, options) => {
+  if (url.includes('/storage/')) {
+    if (options.method === 'DELETE') duplicateReceiptCleanups++;
+    return new Response(null, { status: 200 });
+  }
+  const { p_operation: operation, p_payload: payload } = JSON.parse(options.body);
+  if (operation === 'account_get') return Response.json({ id: 3, user_id: 'member', currency: 'CLP' });
+  if (operation === 'access_check') return Response.json({});
+  if (operation === 'dashboard') return Response.json({ users: [] });
+  if (operation === 'notify') return Response.json({});
+  if (operation === 'audit') { audits++; return Response.json({}); }
+  assert.equal(operation, 'movement_create', 'creation must not call administrative review');
+  const { idempotency_key: key, movement_type: type } = payload;
+  assert.equal(type, payload.income_minor ? 'deposit' : 'expense');
+  if (movements.has(key)) return Response.json({ record: movements.get(key), duplicate: true });
+  const record = { ...payload, id: movements.size + 1, status: 'approved' };
+  movements.set(key, record);
+  return Response.json(record);
+};
+try {
+  const session = { user: { id: 'member' }, access: { role: 'user', permissions: ['family.create'] } };
+  const base = { accountId: 3, date: '2026-12-06', detail: 'test' };
+  const expense = await createExpenseMovement(session, { ...base, expenseMinor: 100, depositorUserId: 'member', recipientUserId: 'other', idempotencyKey: 'test-expense-12345' });
+  assert.equal(expense.status, 'approved');
+  const income = { ...base, incomeMinor: 200, depositorUserId: 'other', recipientUserId: 'member', idempotencyKey: 'test-deposit-12345', image };
+  const saved = await createExpenseMovement(session, income);
+  const retry = await createExpenseMovement(session, income);
+  assert.equal(retry.record.id, saved.id);
+  assert.equal(movements.size, 2);
+  assert.equal(duplicateReceiptCleanups, 1);
+  assert.equal(audits, 2);
+} finally {
+  globalThis.fetch = originalFetch;
+}
 
 const familyPushMigration = fs.readFileSync(new URL('../supabase/migrations/20260827153000_family_expense_push_notifications.sql', import.meta.url), 'utf8');
 assert.match(familyPushMigration, /user_id uuid references public\.app_users/);

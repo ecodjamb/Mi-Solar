@@ -28,13 +28,6 @@ export async function privateFamilyMovementUpdate(payload) {
   });
 }
 
-export async function privateFamilyMovementCreateIdempotent(payload) {
-  return await rest('rpc/misolar_family_movement_create_idempotent_backend', {
-    method: 'POST',
-    body: JSON.stringify({ p_payload: payload })
-  });
-}
-
 export async function privateFamilyPushClaim(userId, category, cooldownSeconds = 300) {
   return await rest('rpc/misolar_family_push_claim_backend', {
     method: 'POST',

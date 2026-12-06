@@ -1,3 +1,7 @@
+# Mi Solar v8.80.4
+
+- Mis gastos contabiliza ingresos, gastos y comprobantes en una transacción con protección contra reintentos y duplicados.
+
 # Mi Solar v8.80.3
 
 - Aguas cierra el período al guardar la boleta y retira los botones de eliminación de lecturas y boletas.

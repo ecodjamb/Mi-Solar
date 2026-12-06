@@ -499,7 +499,7 @@ export default async function handler(req, res) {
       } catch (cause) {
         archiveError = cause instanceof Error ? cause.message : 'No fue posible comprobar el archivo permanente.';
       }
-      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.80.3', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.80.4', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
     }
 
     if (method === 'POST' && route === 'automation/run') {
@@ -1318,6 +1318,10 @@ export default async function handler(req, res) {
 
     return sendJson(res, 404, { error: `Ruta no encontrada: ${route}` });
   } catch (error) {
+    if (route.startsWith('family/') && error.code === 'ARCHIVE_STORAGE_ERROR') {
+      console.error('Family data storage failure', { route, method, status: error.status });
+      return sendJson(res, 502, { error: 'No pudimos consultar Mis gastos en este momento. Intenta nuevamente.' });
+    }
     console.error('Vercel API error:', { route, method, code: error?.code || error?.tumCode || error?.tuyaCode || 'INTERNAL', status: Number(error?.status) || 500, message: String(error?.message || 'Error interno.').slice(0, 240) });
     const status = Number(error.status) || 500;
     return sendJson(res, status, {
