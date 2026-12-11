@@ -1,3 +1,7 @@
+# Mi Solar v8.80.5
+
+- Aguas registra boletas y lecturas manualmente, admite fotos y documentos como respaldo y organiza las lecturas por el término facturado. Se pueden editar o eliminar boletas y lecturas.
+
 # Mi Solar v8.80.4
 
 - Mis gastos contabiliza ingresos, gastos y comprobantes en una transacción con protección contra reintentos y duplicados.

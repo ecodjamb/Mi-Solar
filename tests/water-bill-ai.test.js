@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { reconcileWaterBill, validateWaterBillDocuments } from '../server/waterBillAi.js';
-import { calculateWaterConsumptionAcrossMeterCycles, calculateWaterProjection, classifyWaterConsumption, deleteWaterReading, normalizeWaterReadingM3, waterPeriodFromBill } from '../server/waterCosts.js';
+import { calculateWaterProjection, classifyWaterConsumption, deleteWaterReading, listWaterBills, normalizeWaterReadingM3, waterPeriodFromBill } from '../server/waterCosts.js';
 
 const waterUi = readFileSync(new URL('../src/components/WaterCostsPage.tsx', import.meta.url), 'utf8');
 const waterApi = readFileSync(new URL('../api/index.js', import.meta.url), 'utf8');
-assert.doesNotMatch(waterUi, /Confirmar cierre|water-reading-delete|removeBill\(bill\)/);
+assert.doesNotMatch(waterUi, /Confirmar cierre|Nuevo contador|water-bills\/extract|water-meter\/extract/);
+assert.match(waterUi, /Editar lectura/);
+assert.match(waterUi, /Eliminar lectura/);
+assert.match(waterUi, /Eliminar cuenta/);
 assert.doesNotMatch(waterApi, /water-periods\\\/close|closeWaterPeriod/);
 assert.doesNotMatch(waterUi, /Proyección por historial/, 'Aguas no debe mostrar una proyección histórica duplicada.');
 assert.match(waterUi, /projection\.consumedM3 \* \(settingsDraft\?\.unitServiceRateClp \|\| projection\.unitServiceRateClp\)/, 'El consumo a la fecha debe incluir el valor editable del m³.');
@@ -95,11 +98,6 @@ const replacementReadings = [
   { readingAt: '2026-08-25T17:52:10.807Z', readingM3: 7899.410, meterCycle: 1, isMeterChange: false },
   { readingAt: '2026-08-22T21:04:15.778Z', readingM3: 7897.593, meterCycle: 1, isMeterChange: false }
 ];
-assert.equal(calculateWaterConsumptionAcrossMeterCycles({ openingReadingM3: 7876 }, replacementReadings), 23.410);
-const octoberConsumption = calculateWaterConsumptionAcrossMeterCycles({ openingReadingM3: 22.840 }, [
-  { readingAt: '2026-09-21T20:48:00.000Z', readingM3: 37.670, meterCycle: 2, isMeterChange: false }
-]);
-assert.equal(octoberConsumption, 14.830);
 const octoberProjection = calculateWaterProjection({
   periodStart: '2026-09-11', expectedCloseDate: '2026-10-10', openingReadingM3: 22.840
 }, [{ readingAt: '2026-09-21T20:48:00.000Z', readingM3: 37.670, meterCycle: 2, isMeterChange: false }], [], new Date('2026-09-21T22:12:00.000Z'));
@@ -111,11 +109,7 @@ assert.equal(octoberProjection.readingProjectedAmountClp, 60668);
 const replacementProjection = calculateWaterProjection({
   periodStart: '2026-08-11', expectedCloseDate: '2026-09-09', openingReadingM3: 7876
 }, replacementReadings, [], new Date('2026-08-25T18:02:00.000Z'));
-assert.equal(replacementProjection.consumedM3, 23.410);
-assert.equal(calculateWaterConsumptionAcrossMeterCycles({ openingReadingM3: 7876 }, [
-  { readingAt: '2026-08-25T19:01:00.000Z', readingM3: 0.125, meterCycle: 2, isMeterChange: false },
-  ...replacementReadings
-]), 23.535);
+assert.equal(replacementProjection.consumedM3, 0, "Una bajada del valor no abre otro ciclo ni fabrica consumo");
 assert.equal(normalizeWaterReadingM3('7893,125'), 7893.125);
 assert.equal(normalizeWaterReadingM3(7893.1254), 7893.125);
 assert.ok(Number.isNaN(normalizeWaterReadingM3('lectura')));
@@ -140,4 +134,27 @@ assert.match(waterServer, /Toda lectura posterior al cierre facturado pertenece 
 assert.match(waterServer, /actual_close_date: latest\.period_end/);
 assert.match(waterServer, /period_id: current\.id/);
 assert.match(waterInterface, /Fecha vencida/);
-console.log('water bill AI reconciliation tests: ok');
+const realFetch = globalThis.fetch;
+try {
+  Object.assign(process.env, { SUPABASE_URL: 'https://example.invalid', SUPABASE_PUBLISHABLE_KEY: 'test', MISOLAR_DB_KEY: 'test' });
+  globalThis.fetch = async (url) => {
+    if (url.includes('/solar_sites?')) return Response.json([{ id: 2 }]);
+    if (url.includes('/water_bill_documents?')) return Response.json([]);
+    if (url.includes('/water_bills?')) return Response.json([
+      { id: 2, billing_month: '2026-12-01', period_start: '2026-11-10', period_end: '2026-12-09', billed_m3: 40 },
+      { id: 1, billing_month: '2026-11-01', period_start: '2026-10-10', period_end: '2026-11-10', billed_m3: 40 },
+    ]);
+    if (url.includes('/water_meter_readings?')) return Response.json([
+      { id: 3, reading_at: '2026-12-10T03:00:00.000Z', reading_m3: 161 },
+      { id: 2, reading_at: '2026-12-10T02:59:59.000Z', reading_m3: 160 },
+      { id: 1, reading_at: '2026-11-10T03:00:00.000Z', reading_m3: 120 },
+    ]);
+    throw new Error(url);
+  };
+  const bills = await listWaterBills('96342509120972');
+  assert.deepEqual(bills.map((bill) => bill.readings.map((reading) => reading.id)), [[2], [1]],
+    'El último segundo del cierre chileno se archiva una vez; la medianoche del día siguiente queda vigente.');
+} finally {
+  globalThis.fetch = realFetch;
+}
+console.log('water bill reconciliation tests: ok');

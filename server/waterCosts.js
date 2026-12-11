@@ -241,13 +241,18 @@ export async function listWaterBills(deviceSn) {
     ids.length ? rest(`water_bill_documents?bill_id=in.(${ids.join(',')})&select=id,bill_id,page_number,original_name,mime_type,bytes&order=page_number.asc`) : [],
     rows.length ? rest(`water_meter_readings?site_id=eq.${siteId}&select=*&order=reading_at.desc&limit=2000`) : []
   ]);
+  const chronological = [...rows].sort((a, b) => a.period_end.localeCompare(b.period_end) || b.id - a.id);
+  const readingsByBill = new Map();
+  for (const reading of readingRows || []) {
+    const date = todayChile(new Date(reading.reading_at));
+    if (date < chronological[0]?.period_start) continue;
+    const bill = chronological.find((item) => date <= item.period_end);
+    if (!bill) continue;
+    if (!readingsByBill.has(bill.id)) readingsByBill.set(bill.id, []);
+    readingsByBill.get(bill.id).push(reading);
+  }
   return rows.map((row) => normalizeBill(
-    row,
-    (docs || []).filter((doc) => doc.bill_id === row.id),
-    (readingRows || []).filter((reading) => {
-      const date = todayChile(new Date(reading.reading_at));
-      return date >= row.period_start && date <= row.period_end;
-    })
+    row, (docs || []).filter((doc) => doc.bill_id === row.id), readingsByBill.get(row.id) || []
   ));
 }
 
@@ -279,7 +284,7 @@ export async function saveWaterBill(deviceSn, bill, images = [], ai = null) {
   const classification = classifyWaterConsumption(bill, ai);
   let status = classification.status;
   let estimateMethod = classification.method;
-  if (!(billedM3 > 0)) {
+  if (billedM3 == null) {
     const averageDaily = await latestAverage(siteId);
     if (averageDaily != null) {
       billedM3 = Number((averageDaily * periodDays(bill.periodStart, bill.periodEnd)).toFixed(3));
@@ -305,7 +310,7 @@ export async function saveWaterBill(deviceSn, bill, images = [], ai = null) {
     sewer_collection_charge_clp: nullableNumber(bill.sewerCollectionChargeClp), wastewater_treatment_charge_clp: nullableNumber(bill.wastewaterTreatmentChargeClp),
     subtotal_service_clp: nullableNumber(bill.subtotalServiceClp), taxes_clp: nullableNumber(bill.taxesClp), other_charges_clp: nullableNumber(bill.otherChargesClp),
     discounts_clp: nullableNumber(bill.discountsClp), charge_items: Array.isArray(bill.chargeItems) ? bill.chargeItems.slice(0, 80) : [],
-    source: images.length ? 'photo-ai' : existingBill?.source || 'manual',
+    source: existingBill?.source || 'manual',
     ai_extraction: {
       ...((ai?.extracted && Object.keys(ai.extracted).length ? ai.extracted : existingBill?.ai_extraction) || {}),
       classification: { status, method: estimateMethod, reason: classification.reason, evidence: classification.evidence }
@@ -319,10 +324,10 @@ export async function saveWaterBill(deviceSn, bill, images = [], ai = null) {
       method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(payload)
     })
     : await rest('water_bills?on_conflict=site_id,billing_month', {
-      method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify(payload)
+      method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=representation' }, body: JSON.stringify(payload)
     });
   const saved = rows?.[0];
-  if (!saved) throw new Error('La base de datos no confirmó la cuenta de agua.');
+  if (!saved) throw Object.assign(new Error('Ya existe una cuenta para ese mes. Usa Editar cuenta en el archivo.'), { status: 409 });
   const oldDocs = await rest(`water_bill_documents?bill_id=eq.${saved.id}&select=id,page_number,storage_path`) || [];
   const documentWarnings = [];
   if (images.length) {
@@ -343,7 +348,7 @@ export async function saveWaterBill(deviceSn, bill, images = [], ai = null) {
       await rest(`water_bill_documents?bill_id=eq.${saved.id}&page_number=gt.${images.length}`, { method: 'DELETE' });
     }
   }
-  await ensureOpenWaterPeriod(deviceSn, { fromBill: { ...payload, id: saved.id } });
+  await ensureOpenWaterPeriod(deviceSn);
   const all = await listWaterBills(deviceSn);
   return { ...all.find((item) => item.id === Number(saved.id)), documentWarnings };
 }
@@ -360,12 +365,15 @@ export async function readWaterBillDocument(deviceSn, documentId) {
 
 export async function deleteWaterBill(deviceSn, billId) {
   const siteId = await ensureSite(deviceSn);
-  const rows = await rest(`water_bills?id=eq.${Number(billId)}&site_id=eq.${siteId}&select=id&limit=1`) || [];
-  if (!rows[0]) throw Object.assign(new Error('La cuenta no existe.'), { status: 404 });
-  const docs = await rest(`water_bill_documents?bill_id=eq.${rows[0].id}&select=storage_path`) || [];
-  await removeStored(docs.map((doc) => doc.storage_path).filter(Boolean));
-  await rest(`water_bills?id=eq.${rows[0].id}`, { method: 'DELETE' });
-  return { id: Number(rows[0].id) };
+  const path = `water_bills?id=eq.${Number(billId)}&site_id=eq.${siteId}`;
+  const [bill] = await rest(`${path}&select=id,period_start,period_end,previous_reading_m3&limit=1`) || [];
+  if (!bill) throw Object.assign(new Error('La cuenta no existe.'), { status: 404 });
+  const docs = await rest(`water_bill_documents?bill_id=eq.${bill.id}&select=storage_path`) || [];
+  const deleted = await rest(path, { method: 'DELETE', headers: { Prefer: 'return=representation' } });
+  if (!deleted?.length) throw new Error('La base no confirmó la eliminación de la boleta.');
+  await ensureOpenWaterPeriod(deviceSn, { removedBill: bill });
+  await removeStored(docs.map((doc) => doc.storage_path).filter(Boolean)).catch(() => {});
+  return { id: Number(bill.id) };
 }
 
 async function settingsForSite(siteId) {
@@ -405,10 +413,13 @@ export async function updateWaterSettings(deviceSn, patch) {
 export async function ensureOpenWaterPeriod(deviceSn, options = {}) {
   const siteId = await ensureSite(deviceSn);
   const existing = await rest(`water_meter_periods?site_id=eq.${siteId}&status=eq.open&select=*&order=period_start.desc&limit=1`) || [];
-  const latestRows = options.fromBill
-    ? [options.fromBill]
-    : await rest(`water_bills?site_id=eq.${siteId}&select=*&order=period_end.desc,created_at.desc&limit=1`) || [];
-  const latest = latestRows[0];
+  const latestRows = await rest(`water_bills?site_id=eq.${siteId}&select=*&order=period_end.desc,created_at.desc&limit=1`) || [];
+  let latest = latestRows[0];
+  if (!latest && options.removedBill) {
+    const bill = options.removedBill;
+    const prior = (await rest(`water_meter_periods?site_id=eq.${siteId}&period_start=eq.${bill.period_start}&select=opening_reading_m3&limit=1`))?.[0];
+    latest = { period_end: dateAdd(bill.period_start, -1), current_reading_m3: bill.previous_reading_m3 ?? prior?.opening_reading_m3 ?? 0 };
+  }
   if (!latest || !validIsoDate(latest.period_end)) return normalizePeriod(existing[0]);
 
   const dates = waterPeriodFromBill(latest.period_end);
@@ -421,9 +432,8 @@ export async function ensureOpenWaterPeriod(deviceSn, options = {}) {
   if (openingReading == null) return normalizePeriod(existing[0]);
 
   let current = existing[0];
-  // Nunca retroceder un período que ya avanzó más allá de esta boleta.
-  if (current && current.period_start > dates.periodStart) return normalizePeriod(current);
-  if (current && current.period_start === dates.periodStart) {
+  // Una edición o eliminación de boleta puede mover el corte hacia atrás.
+  if (current && current.period_start >= dates.periodStart) {
     const needsRepair = current.period_start !== dates.periodStart
       || current.expected_close_date !== dates.expectedCloseDate
       || Number(current.opening_reading_m3) !== openingReading;
@@ -493,26 +503,41 @@ export async function openWaterPeriod(deviceSn, input) {
   return normalizePeriod(rows?.[0]);
 }
 
-export async function saveWaterReading(deviceSn, reading, image = null, ai = null) {
+async function writeWaterReading(deviceSn, reading, image, id = null) {
   const siteId = await ensureSite(deviceSn);
-  const period = reading.periodId ? { id: Number(reading.periodId) } : await ensureOpenWaterPeriod(deviceSn);
+  const path = id == null ? 'water_meter_readings' : `water_meter_readings?id=eq.${id}&site_id=eq.${siteId}`;
+  const existing = id == null ? null : (await rest(`${path}&select=id,storage_path&limit=1`))?.[0];
+  if (id != null && !existing) throw Object.assign(new Error('La lectura no existe o pertenece a otra instalación.'), { status: 404 });
   const readingM3 = normalizeWaterReadingM3(reading.readingM3);
-  if (!Number.isFinite(readingM3) || readingM3 < 0) throw Object.assign(new Error('Ingresa una lectura válida en m³.'), { status: 400 });
-  const readingAt = reading.readingAt || new Date().toISOString();
-  if (!Number.isFinite(Date.parse(readingAt))) throw Object.assign(new Error('La fecha de la lectura no es válida.'), { status: 400 });
-  const latestRows = period?.id ? await rest(`water_meter_readings?site_id=eq.${siteId}&period_id=eq.${period.id}&reading_at=lt.${encodeURIComponent(readingAt)}&select=reading_m3,meter_cycle&order=reading_at.desc&limit=1`) || [] : [];
-  const latest = latestRows[0];
-  const latestReadingM3 = nullableNumber(latest?.reading_m3);
-  const latestCycle = Math.max(1, Number(latest?.meter_cycle || 1));
-  const isMeterChange = reading.meterChange === true || (latestReadingM3 != null && readingM3 < latestReadingM3);
-  const meterCycle = isMeterChange ? latestCycle + 1 : latestCycle;
-  let uploaded = null;
-  if (image) uploaded = await uploadImage(`${siteId}/readings/${Date.now()}`, image);
-  const rows = await rest('water_meter_readings', {
-    method: 'POST', headers: { Prefer: 'return=representation' },
-    body: JSON.stringify({ site_id: siteId, period_id: period?.id || null, reading_at: readingAt, reading_m3: readingM3, meter_cycle: meterCycle, is_meter_change: isMeterChange, source: image ? 'photo-ai' : reading.source || 'manual', notes: reading.notes || (isMeterChange ? 'Inicio de nuevo medidor' : null), storage_path: uploaded?.storagePath || null, original_name: uploaded?.originalName || null, mime_type: uploaded?.mimeType || null, bytes: uploaded?.bytes || null, sha256: uploaded?.sha256 || null, ai_confidence: nullableNumber(ai?.confidence), ai_model: ai?.model || null, ai_extraction: ai?.extracted || {} })
+  if (!Number.isFinite(readingM3)) throw Object.assign(new Error('Ingresa una lectura válida en m³.'), { status: 400 });
+  const values = { reading_m3: readingM3, notes: String(reading.notes || '').trim().slice(0, 500) || null, meter_cycle: 1, is_meter_change: false, source: 'manual' };
+  if (id == null) {
+    const period = await ensureOpenWaterPeriod(deviceSn);
+    if (!period) throw Object.assign(new Error('Configura el período inicial antes de guardar una lectura.'), { status: 400 });
+    Object.assign(values, { site_id: siteId, period_id: period.id, reading_at: new Date().toISOString() });
+  }
+  const uploaded = image ? await uploadImage(`${siteId}/readings/${Date.now()}`, image) : null;
+  if (uploaded) Object.assign(values, { storage_path: uploaded.storagePath, original_name: uploaded.originalName, mime_type: uploaded.mimeType, bytes: uploaded.bytes, sha256: uploaded.sha256 });
+  const rows = await rest(path, {
+    method: id == null ? 'POST' : 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify(values)
   });
-  return normalizeReading(rows?.[0]);
+  if (!rows?.[0]) throw new Error('La base no confirmó el guardado de la lectura.');
+  if (uploaded && existing?.storage_path && existing.storage_path !== uploaded.storagePath) {
+    await removeStored([existing.storage_path]).catch(() => {});
+  }
+  return normalizeReading(rows[0]);
+}
+
+export async function saveWaterReading(deviceSn, reading, image = null) {
+  return writeWaterReading(deviceSn, reading, image);
+}
+
+export async function updateWaterReading(deviceSn, readingId, reading, image = null) {
+  const id = Number(readingId);
+  if (!Number.isSafeInteger(id) || id < 1) throw Object.assign(new Error('La lectura indicada no es válida.'), { status: 400 });
+  return writeWaterReading(deviceSn, reading, image, id);
 }
 
 export async function deleteWaterReading(deviceSn, readingId) {
@@ -521,40 +546,18 @@ export async function deleteWaterReading(deviceSn, readingId) {
   const siteId = await ensureSite(deviceSn);
   const rows = await rest(`water_meter_readings?id=eq.${id}&site_id=eq.${siteId}&select=id,storage_path&limit=1`) || [];
   if (!rows[0]) throw Object.assign(new Error('La lectura no existe o pertenece a otra instalación.'), { status: 404 });
-  if (rows[0].storage_path) await removeStored([rows[0].storage_path]);
   const deleted = await rest(`water_meter_readings?id=eq.${id}&site_id=eq.${siteId}`, {
     method: 'DELETE', headers: { Prefer: 'return=representation' }
   });
   if (!deleted?.[0]) throw new Error('La base de datos no confirmó la eliminación de la lectura.');
+  if (rows[0].storage_path) await removeStored([rows[0].storage_path]).catch(() => {});
   return { id };
 }
 
 export function normalizeWaterReadingM3(value) {
+  if (value == null || (typeof value === 'string' && !value.trim())) return NaN;
   const parsed = typeof value === 'string' ? Number(value.trim().replace(',', '.')) : Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? Number(parsed.toFixed(3)) : NaN;
-}
-
-export function calculateWaterConsumptionAcrossMeterCycles(period, readings) {
-  if (!period) return 0;
-  const ordered = [...(readings || [])].sort((a, b) => Date.parse(a.readingAt) - Date.parse(b.readingAt));
-  let consumed = 0;
-  let previous = Number(period.openingReadingM3);
-  // La base inicial pertenece al mismo medidor que la primera lectura del
-  // período, aunque su ciclo histórico sea 2 o superior.
-  let cycle = Math.max(1, Number(ordered[0]?.meterCycle || 1));
-  for (const reading of ordered) {
-    const readingCycle = Math.max(1, Number(reading.meterCycle || cycle));
-    const changed = reading.isMeterChange === true || readingCycle !== cycle || Number(reading.readingM3) < previous;
-    if (changed) {
-      cycle = readingCycle > cycle ? readingCycle : cycle + 1;
-      previous = Number(reading.readingM3);
-      continue;
-    }
-    consumed += Math.max(0, Number(reading.readingM3) - previous);
-    previous = Number(reading.readingM3);
-    cycle = readingCycle;
-  }
-  return Number(consumed.toFixed(3));
 }
 
 export async function readWaterReadingPhoto(deviceSn, readingId) {
@@ -567,7 +570,7 @@ export async function readWaterReadingPhoto(deviceSn, readingId) {
 export function calculateWaterProjection(period, readings, bills, now = new Date(), unitServiceRateClp = DEFAULT_WATER_UNIT_SERVICE_RATE_CLP) {
   if (!period) return null;
   const latest = readings[0];
-  const consumed = calculateWaterConsumptionAcrossMeterCycles(period, readings);
+  const consumed = latest ? Math.max(0, latest.readingM3 - period.openingReadingM3) : 0;
   const today = todayChile(now);
   const projectionDate = today < period.periodStart
     ? period.periodStart
@@ -603,7 +606,7 @@ export async function waterDashboard(deviceSn) {
   const [bills, settingsRow] = await Promise.all([listWaterBills(deviceSn), settingsForSite(siteId)]);
   const period = await ensureOpenWaterPeriod(deviceSn);
   const rows = period ? await rest(`water_meter_readings?site_id=eq.${siteId}&period_id=eq.${period.id}&select=*&order=reading_at.desc&limit=300`) || [] : [];
-  const readings = rows.map(normalizeReading);
+  const readings = rows.filter((row) => todayChile(new Date(row.reading_at)) >= period.periodStart).map(normalizeReading);
   const settings = normalizeSettings(settingsRow);
   const reminderSchedule = period ? calculateUtilityReminderSchedule({ enabled: settings.reminderEnabled, notifyDayBefore: settings.notifyDayBefore, notifySameDay: settings.notifySameDay, notificationTimeLocal: settings.reminderTimeLocal }, period.expectedCloseDate) : null;
   return { bills, period, readings, projection: calculateWaterProjection(period, readings, bills, new Date(), settings.unitServiceRateClp), settings, reminderSchedule, today: todayChile() };

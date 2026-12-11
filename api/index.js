@@ -21,10 +21,10 @@ import { forecastForDate, forecastRange, listForecastRevisions, lockTomorrowFore
 import { captureUtilityProjectionSnapshots, deleteUtilityBill, listUtilityBills, monitorUtilityEconomics, projectUtilityBill, readUtilityBillDocument, saveUtilityBill, saveUtilityMeterReading, updateUtilityBill, utilityBillReminder, utilityMeterTracking, updateUtilityBillReminder } from '../server/utilityBills.js';
 import { extractUtilityBill, validateBillImages } from '../server/utilityBillAi.js';
 import {
-  deleteWaterBill, deleteWaterReading, openWaterPeriod, readWaterBillDocument, readWaterReadingPhoto,
+  deleteWaterBill, deleteWaterReading, openWaterPeriod, readWaterBillDocument, readWaterReadingPhoto, updateWaterReading,
   saveWaterBill, saveWaterReading, updateWaterSettings, waterDashboard
 } from '../server/waterCosts.js';
-import { extractWaterBill, extractWaterMeterReading, validateWaterBillDocuments, validateWaterImages } from '../server/waterBillAi.js';
+import { validateWaterBillDocuments, validateWaterImages } from '../server/waterBillAi.js';
 import { appSessionStatus, changeAppPassword, loginApp, logoutApp, requireAppPermission, requireAppViewIfEnabled } from '../server/appAuth.js';
 import {
   auditISolarHistoryToday, disconnectProvider, downloadISolarDayArchive, forceISolarRealtimeNow, latestCanonical, listProviderAccounts, providerHistory, providerHistorySeries, repairISolarHistoryToday, saveProviderCredentials,
@@ -499,7 +499,7 @@ export default async function handler(req, res) {
       } catch (cause) {
         archiveError = cause instanceof Error ? cause.message : 'No fue posible comprobar el archivo permanente.';
       }
-      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.80.4', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.80.5', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
     }
 
     if (method === 'POST' && route === 'automation/run') {
@@ -1173,24 +1173,6 @@ export default async function handler(req, res) {
       return res.end(document.buffer);
     }
 
-    const waterBillExtract = route.match(/^devices\/([^/]+)\/water-bills\/extract$/);
-    if (method === 'POST' && waterBillExtract) {
-      await authorizeStoredData(req, true);
-      const sn = decodeURIComponent(waterBillExtract[1]);
-      if (!validDeviceReference(sn)) return sendJson(res, 400, { error: 'Referencia de instalación inválida.' });
-      const documents = validateWaterBillDocuments(parseBody(req).images, 4);
-      return sendJson(res, 200, await extractWaterBill(documents));
-    }
-
-    const waterMeterExtract = route.match(/^devices\/([^/]+)\/water-meter\/extract$/);
-    if (method === 'POST' && waterMeterExtract) {
-      await authorizeStoredData(req, true);
-      const sn = decodeURIComponent(waterMeterExtract[1]);
-      if (!validDeviceReference(sn)) return sendJson(res, 400, { error: 'Referencia de instalación inválida.' });
-      const images = validateWaterImages(parseBody(req).images, 1);
-      return sendJson(res, 200, await extractWaterMeterReading(images[0]));
-    }
-
     const waterBill = route.match(/^devices\/([^/]+)\/water-bills\/(\d+)$/);
     if (method === 'DELETE' && waterBill) {
       await authorizeStoredData(req, true);
@@ -1205,13 +1187,18 @@ export default async function handler(req, res) {
       const sn = decodeURIComponent(waterBills[1]);
       if (!validDeviceReference(sn)) return sendJson(res, 400, { error: 'Referencia de instalación inválida.' });
       const body = parseBody(req);
-      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
-      const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : null;
-      const periodEnd = validDate(body.periodEnd) || validDate(body.issueDate) || today;
-      const billingMonth = /^\d{4}-\d{2}$/.test(String(body.billingMonth || '')) ? `${body.billingMonth}-01` : validDate(body.billingMonth) || `${(validDate(body.issueDate) || periodEnd).slice(0, 7)}-01`;
-      const periodStart = validDate(body.periodStart) && String(body.periodStart) <= periodEnd
-        ? String(body.periodStart)
-        : new Date(Date.parse(`${periodEnd}T12:00:00Z`) - 30 * 86_400_000).toISOString().slice(0, 10);
+      const validDate = (value) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return null;
+        const date = new Date(`${value}T12:00:00Z`);
+        return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null;
+      };
+      const periodEnd = validDate(body.periodEnd);
+      const periodStart = validDate(body.periodStart);
+      if (!periodStart || !periodEnd || periodStart > periodEnd) return sendJson(res, 400, { error: 'Ingresa las fechas de inicio y término de la boleta.' });
+      const billingMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(body.billingMonth || '')) ? `${body.billingMonth}-01` : validDate(body.billingMonth) || `${(validDate(body.issueDate) || periodEnd).slice(0, 7)}-01`;
+      if (!Number(body.billId) && (body.currentReadingM3 == null || String(body.currentReadingM3).trim() === '' || !Number.isFinite(Number(body.currentReadingM3)) || Number(body.currentReadingM3) < 0)) {
+        return sendJson(res, 400, { error: 'Ingresa la lectura final de la boleta en m³.' });
+      }
       const images = Array.isArray(body.images) && body.images.length ? validateWaterBillDocuments(body.images, 4) : [];
       const text = (value, max = 240) => value == null ? null : String(value).trim().slice(0, max) || null;
       const number = (value) => value === '' || value == null || !Number.isFinite(Number(value)) ? null : Number(value);
@@ -1228,7 +1215,7 @@ export default async function handler(req, res) {
         fixedChargeClp: number(body.fixedChargeClp), potableWaterChargeClp: number(body.potableWaterChargeClp), sewerCollectionChargeClp: number(body.sewerCollectionChargeClp),
         wastewaterTreatmentChargeClp: number(body.wastewaterTreatmentChargeClp), subtotalServiceClp: number(body.subtotalServiceClp), taxesClp: number(body.taxesClp),
         otherChargesClp: number(body.otherChargesClp), discountsClp: number(body.discountsClp), chargeItems
-      }, images, { extracted: body.aiExtraction && typeof body.aiExtraction === 'object' ? body.aiExtraction : {}, confidence: number(body.aiConfidence), model: text(body.aiModel, 80) });
+      }, images);
       return sendJson(res, 200, { bill });
     }
 
@@ -1238,18 +1225,21 @@ export default async function handler(req, res) {
       const sn = decodeURIComponent(waterReading[1]);
       if (!validDeviceReference(sn)) return sendJson(res, 400, { error: 'Referencia de instalación inválida.' });
       const body = parseBody(req);
-      const readingM3 = Number(body.readingM3);
-      if (!Number.isFinite(readingM3) || readingM3 < 0) return sendJson(res, 400, { error: 'Lectura de agua inválida.' });
       const image = body.image ? validateWaterImages([body.image], 1)[0] : null;
-      const reading = await saveWaterReading(sn, { periodId: body.periodId, readingAt: body.readingAt, readingM3, notes: body.notes, meterChange: body.meterChange === true, source: image ? 'photo-ai' : 'manual' }, image, { extracted: body.aiExtraction && typeof body.aiExtraction === 'object' ? body.aiExtraction : {}, confidence: Number(body.aiConfidence), model: body.aiModel });
+      const reading = await saveWaterReading(sn, body, image);
       return sendJson(res, 200, { reading });
     }
 
     const waterReadingRecord = route.match(/^devices\/([^/]+)\/water-meter\/readings\/(\d+)$/);
-    if (method === 'DELETE' && waterReadingRecord) {
+    if (['PATCH','DELETE'].includes(method) && waterReadingRecord) {
       await authorizeStoredData(req, true);
       const sn = decodeURIComponent(waterReadingRecord[1]);
       if (!validDeviceReference(sn)) return sendJson(res, 400, { error: 'Referencia de instalación inválida.' });
+      if (method === 'PATCH') {
+        const body = parseBody(req);
+        const image = body.image ? validateWaterImages([body.image], 1)[0] : null;
+        return sendJson(res, 200, { reading: await updateWaterReading(sn, waterReadingRecord[2], body, image) });
+      }
       return sendJson(res, 200, { deleted: await deleteWaterReading(sn, waterReadingRecord[2]) });
     }
 

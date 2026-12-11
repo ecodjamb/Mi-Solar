@@ -15,7 +15,7 @@ import {
   MessageCircle,
   Pencil,
   Save,
-  Sparkles,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -104,8 +104,6 @@ type WaterReading = {
   hasPhoto: boolean;
   originalName?: string | null;
   aiConfidence?: number | null;
-  meterCycle: number;
-  isMeterChange: boolean;
 };
 type WaterProjection = {
   consumedM3: number;
@@ -162,45 +160,6 @@ function withStoredWaterUnitRate(deviceSn: string, dashboard: WaterDashboard) {
     projection: dashboard.projection ? { ...dashboard.projection, unitServiceRateClp } : null,
   };
 }
-type WaterBillExtract = {
-  provider: string | null;
-  documentType: string | null;
-  invoiceNumber: string | null;
-  billingMonth: string | null;
-  periodStart: string | null;
-  periodEnd: string | null;
-  issueDate: string | null;
-  dueDate: string | null;
-  nextReadingDate: string | null;
-  previousReadingM3: number | null;
-  currentReadingM3: number | null;
-  readingDifferenceM3: number | null;
-  deductibleM3: number | null;
-  billedM3: number | null;
-  readingStatus: "actual" | "estimated" | "pending" | "unavailable";
-  consumptionIsEstimated: boolean;
-  previousReadingVisible: boolean;
-  currentReadingVisible: boolean;
-  previousReadingDateVisible: boolean;
-  currentReadingDateVisible: boolean;
-  amountClp: number | null;
-  customerNumber: string | null;
-  meterNumber: string | null;
-  meterBrand: string | null;
-  meterModel: string | null;
-  serviceAddress: string | null;
-  fixedChargeClp: number | null;
-  potableWaterChargeClp: number | null;
-  sewerCollectionChargeClp: number | null;
-  wastewaterTreatmentChargeClp: number | null;
-  subtotalServiceClp: number | null;
-  taxesClp: number | null;
-  otherChargesClp: number | null;
-  discountsClp: number | null;
-  chargeItems: WaterCharge[];
-  confidence: number;
-  warnings: string[];
-};
 
 function addDays(value: string, days: number) {
   const [year, month, day] = value.split("-").map(Number);
@@ -213,7 +172,7 @@ function defaultBillDraft() {
   return {
     billingMonth: periodEnd.slice(0, 7),
     periodStart: addDays(periodEnd, -30),
-    periodEnd,
+    periodEnd: "",
     issueDate: "",
     dueDate: "",
     nextReadingDate: "",
@@ -244,42 +203,6 @@ type BillDraft = ReturnType<typeof defaultBillDraft>;
 function text(value: unknown) {
   return value == null ? "" : String(value);
 }
-function draftFromExtract(
-  current: BillDraft,
-  value: WaterBillExtract,
-): BillDraft {
-  return {
-    ...current,
-    billingMonth: text(value.billingMonth).slice(0, 7) || current.billingMonth,
-    periodStart: value.periodStart || current.periodStart,
-    periodEnd: value.periodEnd || current.periodEnd,
-    issueDate: text(value.issueDate),
-    dueDate: text(value.dueDate),
-    nextReadingDate: text(value.nextReadingDate),
-    previousReadingM3: text(value.previousReadingM3),
-    currentReadingM3: text(value.currentReadingM3),
-    readingDifferenceM3: text(value.readingDifferenceM3),
-    deductibleM3: text(value.deductibleM3),
-    billedM3: text(value.billedM3),
-    readingStatus: value.readingStatus,
-    amountClp: text(value.amountClp),
-    customerNumber: text(value.customerNumber),
-    meterNumber: text(value.meterNumber),
-    meterBrand: text(value.meterBrand || current.meterBrand),
-    meterModel: text(value.meterModel),
-    invoiceNumber: text(value.invoiceNumber),
-    serviceAddress: text(value.serviceAddress),
-    fixedChargeClp: text(value.fixedChargeClp),
-    potableWaterChargeClp: text(value.potableWaterChargeClp),
-    sewerCollectionChargeClp: text(value.sewerCollectionChargeClp),
-    wastewaterTreatmentChargeClp: text(value.wastewaterTreatmentChargeClp),
-    subtotalServiceClp: text(value.subtotalServiceClp),
-    taxesClp: text(value.taxesClp),
-    otherChargesClp: text(value.otherChargesClp),
-    discountsClp: text(value.discountsClp),
-  };
-}
-
 function draftFromBill(bill: WaterBill): BillDraft {
   return {
     billingMonth: billMonth(bill).slice(0, 7),
@@ -370,19 +293,6 @@ function parseReadingInput(value: string) {
 function formatReadingInput(value: number) {
   return Number(value).toFixed(3).replace(".", ",");
 }
-function localDateTimeInput() {
-  return new Date()
-    .toLocaleString("sv-SE", {
-      timeZone: "America/Santiago",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    })
-    .replace(" ", "T");
-}
 function toDataUrl(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -462,8 +372,6 @@ export default function WaterCostsPage({
   const [billOpen, setBillOpen] = useState(false);
   const [billDraft, setBillDraft] = useState(defaultBillDraft);
   const [billImages, setBillImages] = useState<WaterImage[]>([]);
-  const [billAi, setBillAi] = useState<WaterBillExtract | null>(null);
-  const [billModel, setBillModel] = useState("");
   const [editingBillId, setEditingBillId] = useState<number | null>(null);
   const [billChargeItems, setBillChargeItems] = useState<WaterCharge[]>([]);
   const [billBusy, setBillBusy] = useState(false);
@@ -480,12 +388,8 @@ export default function WaterCostsPage({
   } | null>(null);
   const [readingImage, setReadingImage] = useState<WaterImage | null>(null);
   const [readingValue, setReadingValue] = useState("");
-  const [readingAt, setReadingAt] = useState(localDateTimeInput);
   const [readingNotes, setReadingNotes] = useState("");
-  const [readingAi, setReadingAi] = useState<Record<string, unknown> | null>(
-    null,
-  );
-  const [readingModel, setReadingModel] = useState("");
+  const [editingReading, setEditingReading] = useState<WaterReading | null>(null);
   const [readingBusy, setReadingBusy] = useState(false);
   const [openDraft, setOpenDraft] = useState({
     periodStart: formatSiteDate(),
@@ -759,18 +663,13 @@ export default function WaterCostsPage({
     const ordered = [...(dashboard?.readings || [])].sort((a, b) => a.readingAt.localeCompare(b.readingAt));
     let previousValue = period.openingReadingM3;
     let previousDate = period.periodStart;
-    let previousCycle = ordered[0]?.meterCycle ?? 1;
     for (const reading of ordered) {
       const readingDate = new Date(reading.readingAt).toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
-      const changed = reading.isMeterChange || reading.meterCycle !== previousCycle || reading.readingM3 < previousValue;
-      if (!changed) {
-        const segmentDays = dayKeys.filter((day) => day > previousDate && day <= readingDate);
-        const daily = segmentDays.length ? Math.max(0, reading.readingM3 - previousValue) / segmentDays.length : 0;
-        for (const day of segmentDays) calculated.set(day, daily);
-      }
+      const segmentDays = dayKeys.filter((day) => day > previousDate && day <= readingDate);
+      const daily = segmentDays.length ? Math.max(0, reading.readingM3 - previousValue) / segmentDays.length : 0;
+      for (const day of segmentDays) calculated.set(day, daily);
       previousValue = reading.readingM3;
       previousDate = readingDate;
-      previousCycle = reading.meterCycle;
     }
     const latestDate = ordered.at(-1) ? new Date(ordered.at(-1)!.readingAt).toLocaleDateString('en-CA', { timeZone: 'America/Santiago' }) : period.periodStart;
     const projectedDaily = Math.max(0, Number(dashboard?.projection?.averageDailyM3 || 0));
@@ -794,7 +693,8 @@ export default function WaterCostsPage({
   }, [dashboard?.period, dashboard?.projection, dashboard?.readings]);
 
   async function chooseBillFiles(files: FileList | null) {
-    if (!files?.length) return;
+    if (!files?.length || billBusy) return;
+    setBillBusy(true);
     setError("");
     setMessage("Optimizando páginas…");
     try {
@@ -811,74 +711,27 @@ export default function WaterCostsPage({
           "Las imágenes pesan demasiado en conjunto. Elimina una página o toma fotos más cercanas.",
         );
       setBillImages(next);
-      setBillAi(null);
-      await importBillAutomatically(next);
+      setMessage("Archivo adjunto. Completa los datos de la boleta y pulsa Guardar.");
     } catch (cause) {
       setError(
         cause instanceof Error
           ? cause.message
           : "No fue posible preparar las imágenes.",
       );
-    }
-    if (billCameraInput.current) billCameraInput.current.value = "";
-    if (billLibraryInput.current) billLibraryInput.current.value = "";
-    if (billPdfInput.current) billPdfInput.current.value = "";
-  }
-
-  async function importBillAutomatically(images: WaterImage[]) {
-    setBillBusy(true);
-    setError("");
-    setMessage("La IA está leyendo y guardando la boleta automáticamente…");
-    try {
-      const result = await api<{ extracted: WaterBillExtract; model: string }>(
-        `devices/${deviceSn}/water-bills/extract`,
-        { method: "POST", body: JSON.stringify({ images }) },
-      );
-      const value = result.extracted;
-      setEditingBillId(null);
-      setBillChargeItems(value.chargeItems || []);
-      const draft = draftFromExtract(defaultBillDraft(), value);
-      setBillAi(value);
-      setBillModel(result.model);
-      setBillDraft(draft);
-      const saved = await api<{
-        bill: WaterBill & { documentWarnings?: string[] };
-      }>(`devices/${deviceSn}/water-bills`, {
-        method: "POST",
-        body: JSON.stringify({
-          ...draft,
-          chargeItems: value.chargeItems || [],
-          images,
-          aiExtraction: value,
-          aiConfidence: value.confidence,
-          aiModel: result.model,
-        }),
-      });
-      setBillDraft(defaultBillDraft());
-      setBillImages([]);
-      setBillAi(null);
-      setBillModel("");
-      setEditingBillId(null);
-      setBillChargeItems([]);
-      setBillOpen(false);
-      const warning = saved.bill?.documentWarnings?.join(" ");
-      setMessage(
-        `Cuenta de ${monthLabel(billMonth(saved.bill))} guardada automáticamente como ${saved.bill.isEstimated ? "consumo estimado" : "lectura real"}.${warning ? ` ${warning}` : ""}`,
-      );
-      await reload();
-    } catch (cause) {
-      setBillOpen(true);
-      setError(
-        cause instanceof Error
-          ? `${cause.message} Puedes abrir “Revisión manual” y guardarla igualmente.`
-          : "No fue posible procesar la boleta.",
-      );
     } finally {
       setBillBusy(false);
+      if (billCameraInput.current) billCameraInput.current.value = "";
+      if (billLibraryInput.current) billLibraryInput.current.value = "";
+      if (billPdfInput.current) billPdfInput.current.value = "";
     }
   }
 
   async function saveBill() {
+    if (billBusy) return;
+    if (!billDraft.periodStart || !billDraft.periodEnd || billDraft.periodEnd < billDraft.periodStart) {
+      setError("Ingresa las fechas de inicio y término indicadas en la boleta.");
+      return;
+    }
     setBillBusy(true);
     setError("");
     setMessage("Guardando la boleta y sus fotografías en Mi Solar…");
@@ -891,20 +744,13 @@ export default function WaterCostsPage({
         body: JSON.stringify({
           ...billDraft,
           billId: editingBillId,
-          consumptionIsEstimated:
-            billAi?.consumptionIsEstimated ??
-            billDraft.readingStatus !== "actual",
+          consumptionIsEstimated: billDraft.readingStatus !== "actual",
           chargeItems: billChargeItems,
           images: billImages,
-          aiExtraction: billAi,
-          aiConfidence: billAi?.confidence ?? null,
-          aiModel: billModel,
         }),
       });
       setBillDraft(defaultBillDraft());
       setBillImages([]);
-      setBillAi(null);
-      setBillModel("");
       setEditingBillId(null);
       setBillChargeItems([]);
       setBillOpen(false);
@@ -930,8 +776,6 @@ export default function WaterCostsPage({
   function editBill(bill: WaterBill) {
     setBillDraft(draftFromBill(bill));
     setBillImages([]);
-    setBillAi(null);
-    setBillModel("");
     setBillChargeItems(bill.chargeItems || []);
     setEditingBillId(bill.id);
     setBillOpen(true);
@@ -943,8 +787,6 @@ export default function WaterCostsPage({
     setBillOpen(false);
     setBillDraft(defaultBillDraft());
     setBillImages([]);
-    setBillAi(null);
-    setBillModel("");
     setEditingBillId(null);
     setBillChargeItems([]);
   }
@@ -954,64 +796,11 @@ export default function WaterCostsPage({
     if (!file) return;
     setReadingBusy(true);
     setError("");
-    setMessage("Preparando y leyendo el visor del medidor…");
     try {
-      const image = await optimizeImage(file);
-      setReadingImage(image);
-      const result = await api<{
-        extracted: Record<string, unknown> & {
-          readingM3: number | null;
-          confidence: number;
-          warnings: string[];
-        };
-        model: string;
-      }>(`devices/${deviceSn}/water-meter/extract`, {
-        method: "POST",
-        body: JSON.stringify({ images: [image] }),
-      });
-      setReadingAi(result.extracted);
-      setReadingModel(result.model);
-      setReadingValue(
-        result.extracted.readingM3 == null
-          ? ""
-          : formatReadingInput(result.extracted.readingM3),
-      );
-      if (result.extracted.readingM3 == null || !dashboard?.period) {
-        setManualReadingOpen(true);
-        setMessage(
-          "No fue posible leer el visor con seguridad. Ingresa solamente el número y pulsa guardar.",
-        );
-      } else {
-        await api(`devices/${deviceSn}/water-meter/readings`, {
-          method: "POST",
-          body: JSON.stringify({
-            periodId: dashboard.period.id,
-            readingAt: new Date().toISOString(),
-            readingM3: result.extracted.readingM3,
-            notes: readingNotes || null,
-            image,
-            aiExtraction: result.extracted,
-            aiConfidence: result.extracted.confidence,
-            aiModel: result.model,
-          }),
-        });
-        setReadingImage(null);
-        setReadingValue("");
-        setReadingNotes("");
-        setReadingAi(null);
-        setReadingModel("");
-        setReadingAt(localDateTimeInput());
-        setMessage(
-          `Lectura de ${m3(result.extracted.readingM3, 3)} guardada con fecha, hora y fotografía.`,
-        );
-        await reload();
-      }
+      setReadingImage(await optimizeImage(file));
+      setMessage("Foto adjunta. Escribe la lectura y pulsa Guardar.");
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "No fue posible leer el medidor.",
-      );
+      setError(cause instanceof Error ? cause.message : "No fue posible preparar la foto.");
     } finally {
       setReadingBusy(false);
       if (readingCameraInput.current) readingCameraInput.current.value = "";
@@ -1019,49 +808,58 @@ export default function WaterCostsPage({
     }
   }
 
-  async function saveReading(useCurrentTime = false) {
-    if (!dashboard?.period) return;
-    const parsedReading = parseReadingInput(readingValue);
-    if (parsedReading == null) {
-      setError("Ingresa la lectura con tres decimales, por ejemplo 7893,125.");
-      return;
-    }
+  function openReadingEditor(reading: WaterReading | null = null) {
+    setEditingReading(reading);
+    setReadingValue(reading ? formatReadingInput(reading.readingM3) : "");
+    setReadingNotes(reading?.notes || "");
+    setReadingImage(null);
+    setManualReadingOpen(true);
+    if (reading) requestAnimationFrame(() => document.querySelector(".water-quick-reading")?.scrollIntoView({ behavior: "smooth" }));
+  }
+
+  async function saveReading() {
+    if (readingBusy || (!editingReading && !dashboard?.period)) return;
+    const value = parseReadingInput(readingValue);
+    if (value == null) return;
     setReadingBusy(true);
     setError("");
     try {
-      await api(`devices/${deviceSn}/water-meter/readings`, {
-        method: "POST",
-        body: JSON.stringify({
-          periodId: dashboard.period.id,
-          readingAt: useCurrentTime
-            ? new Date().toISOString()
-            : new Date(readingAt).toISOString(),
-          readingM3: parsedReading,
-          notes: readingNotes,
-          image: readingImage,
-          aiExtraction: readingAi,
-          aiConfidence: Number(readingAi?.confidence || 0),
-          aiModel: readingModel,
-        }),
+      const path = `devices/${deviceSn}/water-meter/readings`;
+      await api(editingReading ? `${path}/${editingReading.id}` : path, {
+        method: editingReading ? "PATCH" : "POST",
+        body: JSON.stringify({ readingM3: value, notes: readingNotes, image: readingImage }),
       });
-      setReadingImage(null);
-      setReadingValue("");
-      setReadingNotes("");
-      setReadingAi(null);
-      setReadingModel("");
-      setReadingAt(localDateTimeInput());
       setManualReadingOpen(false);
-      setMessage("Lectura guardada. La proyección del mes fue actualizada.");
+      setMessage("Lectura guardada. El consumo se actualizó.");
       await reload();
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "No fue posible guardar la lectura.",
-      );
+      setError(cause instanceof Error ? cause.message : "No fue posible guardar la lectura.");
     } finally {
       setReadingBusy(false);
     }
+  }
+
+  async function deleteRecord(kind: "bill" | "reading", id: number) {
+    if (!window.confirm(kind === "bill"
+      ? "¿Eliminar esta boleta y sus documentos? Las lecturas del medidor se conservarán."
+      : "¿Eliminar esta lectura y su foto?")) return;
+    setError("");
+    try {
+      await api(`devices/${deviceSn}/${kind === "bill" ? "water-bills" : "water-meter/readings"}/${id}`, { method: "DELETE" });
+      if (kind === "bill" && editingBillId === id) closeBillEditor();
+      if (kind === "reading" && editingReading?.id === id) setManualReadingOpen(false);
+      setMessage(kind === "bill" ? "Boleta eliminada." : "Lectura eliminada.");
+      await reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No fue posible eliminar el registro.");
+    }
+  }
+
+  function readingActions(reading: WaterReading) {
+    return <div className="water-bill-actions">
+      <button type="button" onClick={() => openReadingEditor(reading)}><Pencil /> Editar lectura</button>
+      <button type="button" className="danger" onClick={() => void deleteRecord("reading", reading.id)}><Trash2 /> Eliminar lectura</button>
+    </div>;
   }
 
   async function openPeriod() {
@@ -1218,15 +1016,12 @@ export default function WaterCostsPage({
         <button
           className="reading"
           type="button"
-          onClick={() => {
-            setReadingAt(localDateTimeInput());
-            setManualReadingOpen(true);
-          }}
+          onClick={() => openReadingEditor()}
           disabled={readingBusy}
         >
           <Gauge />
           <span>
-            <b>{readingBusy ? "Leyendo medidor…" : "Subir lectura de hoy"}</b>
+            <b>{readingBusy ? "Procesando…" : "Subir lectura de hoy"}</b>
             <small>Ingresa el número · foto opcional</small>
           </span>
         </button>
@@ -1236,8 +1031,8 @@ export default function WaterCostsPage({
           <header>
             <div>
               <small>Ingreso manual rápido</small>
-              <h2>Lectura de hoy</h2>
-              <p>Escribe el número del visor. La fecha y hora son automáticas.</p>
+              <h2>{editingReading ? "Editar lectura" : "Lectura de hoy"}</h2>
+              <p>{editingReading ? dateTimeLabel(editingReading.readingAt) : "Escribe el número del visor. Se guardará con la fecha y hora actuales."}</p>
             </div>
             <button
               type="button"
@@ -1249,7 +1044,7 @@ export default function WaterCostsPage({
           </header>
           <div className="water-quick-reading-form">
             <label>
-              <span>Lectura exacta de hoy (m³)</span>
+              <span>Lectura del medidor (m³)</span>
               <input
                 type="text"
                 inputMode="decimal"
@@ -1272,28 +1067,28 @@ export default function WaterCostsPage({
               />
             </label>
             <div className="water-optional-photo">
-              <span><Camera/><span><b>Foto opcional</b><small>También puedes dejar que la IA lea el visor.</small></span></span>
+              <span><Camera/><span><b>Foto opcional</b><small>{readingImage ? readingImage.name : editingReading?.hasPhoto ? "Se conserva la foto guardada si no adjuntas otra." : "Se guarda como respaldo de la lectura."}</small></span></span>
               <div>
                 <button type="button" onClick={() => readingCameraInput.current?.click()}><Camera/> Sacar foto</button>
                 <button type="button" onClick={() => readingLibraryInput.current?.click()}><FileImage/> Elegir del rollo</button>
               </div>
             </div>
-            <div className="water-quick-reading-time">
+            {!editingReading && <div className="water-quick-reading-time">
               <CalendarClock />
               <span>
                 <small>Se guardará con</small>
                 <b>{dateTimeLabel(new Date().toISOString())}</b>
               </span>
-            </div>
+            </div>}
             <button
               className="primary"
               type="button"
-              onClick={() => void saveReading(true)}
+              onClick={() => void saveReading()}
               disabled={
-                readingBusy || parseReadingInput(readingValue) == null || !period
+                readingBusy || parseReadingInput(readingValue) == null || (!period && !editingReading)
               }
             >
-              <Save /> {readingBusy ? "Guardando…" : "Ingresar lectura"}
+              <Save /> {readingBusy ? "Guardando…" : editingReading ? "Guardar cambios" : "Ingresar lectura"}
             </button>
           </div>
         </section>
@@ -1577,10 +1372,9 @@ export default function WaterCostsPage({
                   <h3>Lecturas del período</h3>
                   {readings.map((reading, index) => {
                     const previousReading = readings[index + 1];
-                    const meterChanged = reading.isMeterChange || (previousReading != null && reading.meterCycle !== previousReading.meterCycle);
                     const previousReadingM3 = previousReading?.readingM3 ?? period.openingReadingM3;
                     const previousReadingAt = previousReading?.readingAt;
-                    const differenceM3 = meterChanged ? null : Number((reading.readingM3 - previousReadingM3).toFixed(3));
+                    const differenceM3 = Number((reading.readingM3 - previousReadingM3).toFixed(3));
                     const previousTime = previousReadingAt
                       ? Date.parse(previousReadingAt)
                       : siteDayBoundsUtc(period.periodStart).start.getTime();
@@ -1621,20 +1415,13 @@ export default function WaterCostsPage({
                         <b>{m3(reading.readingM3, 3)}</b>
                         <small>
                           {dateTimeLabel(reading.readingAt)} ·{" "}
-                          {reading.source === "photo-ai"
-                            ? "foto IA"
+                          {reading.hasPhoto
+                            ? "Con fotografía"
                             : reading.source === "closing"
                               ? "cierre"
                               : "manual"}
                         </small>
-                        {meterChanged ? (
-                          <span className="water-reading-difference meter-change">
-                            <span>Cambio de medidor</span>
-                            <strong>Nuevo contador · ciclo {reading.meterCycle}</strong>
-                            <small>Base {m3(reading.readingM3, 3)} · sin restar el medidor anterior</small>
-                          </span>
-                        ) : (
-                          <span
+                        <span
                             className={`water-reading-difference ${differenceM3 != null && differenceM3 < 0 ? "negative" : ""}`}
                             title={`Diferencia respecto de ${m3(previousReadingM3, 3)}`}
                           >
@@ -1653,7 +1440,6 @@ export default function WaterCostsPage({
                               {!previousReadingAt ? " · desde el inicio del período" : ""}
                             </em>
                           </span>
-                        )}
                         {reading.notes &&
                         reading.notes !== "Lectura rápida desde fotografía" ? (
                           <em className="water-reading-note">
@@ -1661,6 +1447,7 @@ export default function WaterCostsPage({
                           </em>
                         ) : null}
                       </div>
+                        {readingActions(reading)}
                       </article>
                     );
                   })}
@@ -1850,9 +1637,9 @@ export default function WaterCostsPage({
           <h2>Subir boleta</h2>
           <p>Guarda la boleta de Aguas Andinas para cerrar el período facturado y abrir el siguiente.</p>
         </div>
-        <button type="button" onClick={() => billOpen ? closeBillEditor() : setCaptureChooser("bill")} disabled={billBusy}>
+        <button type="button" onClick={() => billOpen ? closeBillEditor() : setBillOpen(true)} disabled={billBusy}>
           {billOpen ? <X /> : <FilePlus2 />}
-          {billOpen ? "Cerrar" : billBusy ? "Analizando boleta…" : "Subir boleta"}
+          {billOpen ? "Cerrar" : billBusy ? "Preparando boleta…" : "Subir boleta"}
         </button>
       </section>
 
@@ -1860,19 +1647,19 @@ export default function WaterCostsPage({
         <section className="panel water-bill-entry">
           <header>
             <div>
-              <small>{editingBillId ? "Corrección manual" : "Carga automática"}</small>
+              <small>{editingBillId ? "Corrección manual" : "Ingreso manual"}</small>
               <h2>{editingBillId ? "Editar cuenta mensual" : "Subir cuenta de Aguas Cordillera"}</h2>
               <p>
                 {editingBillId
                   ? "Corrige fechas, lecturas, consumo, total o datos de la cuenta. El documento original permanece guardado."
-                  : "Saca una foto, elige una imagen guardada o sube el PDF. La IA extrae, clasifica y guarda el documento original."}
+                  : "Ingresa los datos de la boleta. Puedes adjuntar una foto o el PDF como respaldo."}
               </p>
             </div>
-            <button onClick={closeBillEditor} aria-label="Cerrar">
+            <button onClick={closeBillEditor} disabled={billBusy} aria-label="Cerrar">
               <X />
             </button>
           </header>
-          {!editingBillId ? <div className="water-upload-zone">
+          <div className="water-upload-zone">
             <button
               type="button"
               onClick={() => setCaptureChooser("bill")}
@@ -1880,24 +1667,15 @@ export default function WaterCostsPage({
             >
               <Upload />{" "}
               {billBusy
-                ? "Analizando y guardando…"
+                ? "Guardando…"
                 : "Elegir o fotografiar boleta"}
             </button>
             <span>
               {billImages.length
-                ? `${billImages.length} archivo(s) en proceso`
+                ? `${billImages.length} archivo(s) adjunto(s)`
                 : "Fotos: hasta 4 páginas · PDF: un archivo"}
             </span>
-            {billImages.length && !billBusy ? (
-              <button
-                className="analyze"
-                type="button"
-                onClick={() => void importBillAutomatically(billImages)}
-              >
-                <Sparkles /> Reintentar guardado automático
-              </button>
-            ) : null}
-          </div> : null}
+          </div>
           {billImages.length ? (
             <div className="water-upload-list">
               {billImages.map((image, index) => (
@@ -1918,18 +1696,6 @@ export default function WaterCostsPage({
               ))}
             </div>
           ) : null}
-          {billAi?.warnings?.length ? (
-            <aside className="water-ai-warnings">
-              <b>Revisión recomendada</b>
-              {billAi.warnings.map((warning) => (
-                <span key={warning}>• {warning}</span>
-              ))}
-            </aside>
-          ) : null}
-          <details className="water-manual-fallback" open={Boolean(editingBillId)}>
-            <summary>
-              {editingBillId ? "Datos editables de la cuenta" : "Revisión manual — solo si la IA no pudo leer la boleta"}
-            </summary>
             <div className="water-bill-form">
               <label>
                 Desde
@@ -2010,7 +1776,7 @@ export default function WaterCostsPage({
                 />
               </label>
               <label>
-                Lectura actual (m³)
+                Lectura final de la boleta (m³)
                 <input
                   type="number"
                   step="0.001"
@@ -2254,9 +2020,8 @@ export default function WaterCostsPage({
               onClick={() => void saveBill()}
               disabled={billBusy}
             >
-              <Save /> {billBusy ? "Guardando…" : editingBillId ? "Guardar cambios" : "Guardar igualmente"}
+              <Save /> {billBusy ? "Guardando…" : editingBillId ? "Guardar cambios" : "Guardar boleta"}
             </button>
-          </details>
         </section>
       ) : null}
 
@@ -2486,6 +2251,8 @@ export default function WaterCostsPage({
                           <time>{dateTimeLabel(reading.readingAt)}</time>
                           <b>{m3(reading.readingM3, 3)}</b>
                           <small>{reading.notes || (reading.hasPhoto ? "Con fotografía" : "Ingreso manual")}</small>
+                          {reading.hasPhoto && <button type="button" onClick={() => setViewDocument({ kind: "reading", id: reading.id, title: "Foto de lectura", mimeType: "image/jpeg" })}>Ver foto</button>}
+                          {readingActions(reading)}
                         </span>
                       ))}
                     </div>
@@ -2502,6 +2269,7 @@ export default function WaterCostsPage({
                     <button className="edit" onClick={() => editBill(bill)}>
                       <Pencil /> Editar cuenta
                     </button>
+                    <button type="button" className="danger" onClick={() => void deleteRecord("bill", bill.id)}><Trash2 /> Eliminar cuenta</button>
                   </div>
                 </footer>
               </div>
