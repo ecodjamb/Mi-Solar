@@ -1,3 +1,7 @@
+# Mi Solar v8.81.2
+
+- Inicio y Monitor muestran la energía restante del banco de Puerto Montt debajo del SOC y distinguen el saldo sobre la reserva en Detalles.
+
 # Mi Solar v8.81.1
 
 - El SOC de Puerto Montt confirma la flotación una vez por ciclo, conserva el balance de Ah y agrega voltaje compensado y diagnóstico histórico.

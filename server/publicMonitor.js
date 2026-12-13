@@ -11,6 +11,7 @@ const PUBLIC_REALTIME_FIELDS = [
   'batteryChargingPower', 'batteryDischargingPower', 'batteryCapacity', 'batteryVoltage', 'batteryCurrent',
   'batterySoc', 'batterySocCalculated', 'batterySocVoltage', 'batterySocWarning', 'batterySocLevel', 'batterySocColor',
   'batteryLow', 'batteryCritical', 'batteryAutonomyMinutes',
+  'batteryRemainingWh', 'batteryAvailableWh',
   'batterySocMethod', 'batterySocConfidence', 'batterySocLastUpdate', 'batteryDataStale', 'batterySocPendingCalibration',
   'batterySocPendingSynchronization', 'batteryFloatState', 'batteryFloatProgress',
   'acOutputVoltage', 'acOutputFrequency', 'inverterTemperature', 'radiatorTemperature', 'statusInverter',

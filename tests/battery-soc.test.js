@@ -120,6 +120,8 @@ try {
   const canonical = await presentBatteryCanonical(site.id,raw);
   assert.equal(canonicalToLegacy(canonical).batteryCapacity,22);
   assert.equal(sanitizeMonitorRealtime(canonical).batteryCapacity,22);
+  almost(sanitizeMonitorRealtime(canonical).batteryRemainingWh,2534.4);
+  almost(sanitizeMonitorRealtime(canonical).batteryAvailableWh,230.4);
   assert.equal(sanitizeMonitorRealtime(canonical).batterySocColor,'red');
   assert.equal(Object.hasOwn(sanitizeMonitorRealtime(canonical),'batterySocInverter'),false);
   assert.equal(ledger[0].state.inverterSoc,93);
