@@ -1,3 +1,7 @@
+# Mi Solar v8.81.3
+
+- Inicio, Monitor y Detalles destacan la energía utilizable por encima de la reserva, separada de la energía total restante.
+
 # Mi Solar v8.81.2
 
 - Inicio y Monitor muestran la energía restante del banco de Puerto Montt debajo del SOC y distinguen el saldo sobre la reserva en Detalles.

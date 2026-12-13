@@ -21,7 +21,9 @@ import {
   watts
 } from '../utils/energy';
 
-type Detail = { label: string; value: string };
+import { usableBatteryEnergyLabel, formatBatteryKwh, bankEnergyAboveReserve } from '../utils/batteryEnergy';
+
+type Detail = { label: string; value: string; highlight?: boolean };
 export type BatteryBank = { model: string; units: number; nominalKwh: number; usableKwh: number };
 export type InverterProfile = {
   model: string;
@@ -177,7 +179,7 @@ function FlowDetails({ title, details }: { title: string; details: Detail[] }) {
     style={{ top: position.top, left: position.left, width: position.width }}
   >
     <header><strong>{title}</strong><button type="button" onClick={() => setOpen(false)} aria-label="Cerrar detalles">×</button></header>
-    <dl>{items.map((item) => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>
+    <dl>{items.map((item) => <div key={item.label} className={item.highlight ? 'battery-reserve-highlight' : undefined}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>
   </div> : null;
 
   return <div className={`flow-details-wrap ${open ? 'is-open' : ''}`} onMouseEnter={() => { cancelClose(); setOpen(true); }} onMouseLeave={scheduleClose}>
@@ -221,7 +223,7 @@ function Node({ className, icon: Icon, indicator, title, value, status, accumula
   subtitle?: string;
   subtitleAfterValue?: boolean;
 }) {
-  const caption = subtitle ? <small className="simple-battery-reserve">{subtitle}</small> : null;
+  const caption = subtitle ? <div className="simple-battery-reserve battery-reserve-highlight"><b>{subtitle}</b><small>{usableBatteryEnergyLabel}</small></div> : null;
   return <article className={`simple-flow-node ${className}`} tabIndex={0}>
     <div className="simple-flow-node-main">{indicator || (Icon ? <Icon size={30}/> : null)}<div><small>{title}</small>{!subtitleAfterValue && caption}<strong>{value}</strong>{subtitleAfterValue && caption}<span>{status}</span></div></div>
     <div className="simple-flow-daily">{accumulated}</div>
@@ -236,9 +238,13 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
   const socLabel = Number.isFinite(soc) ? `${soc.toFixed(0)}%` : '—';
   const estimatedSoc = Object.hasOwn(data, 'batterySocCalculated');
   const remainingEnergy = typeof data.batteryRemainingWh === 'number' && Number.isFinite(data.batteryRemainingWh) && data.batteryRemainingWh >= 0
-    ? kwh(data.batteryRemainingWh / 1000) : null;
-  const availableEnergy = typeof data.batteryAvailableWh === 'number' && Number.isFinite(data.batteryAvailableWh) && data.batteryAvailableWh >= 0
-    ? kwh(data.batteryAvailableWh / 1000) : null;
+    ? formatBatteryKwh(data.batteryRemainingWh / 1000) : null;
+  const bankSoc = batteryBank && firstNumberWithSource(data, ['batteryCapacity', 'batterySoc', 'soc', 'batteryPercent']).key ? soc : NaN;
+  const bankEnergy = batteryBank ? bankEnergyAboveReserve(bankSoc, batteryBank.nominalKwh, batteryBank.usableKwh) : null;
+  const availableEnergy = estimatedSoc
+    ? typeof data.batteryAvailableWh === 'number' && Number.isFinite(data.batteryAvailableWh) && data.batteryAvailableWh >= 0
+      ? formatBatteryKwh(data.batteryAvailableWh / 1000) : null
+    : bankEnergy ? formatBatteryKwh(bankEnergy.availableKwh) : null;
   const color = String(data.batterySocColor || (data.batterySocWarning ? 'red' : ''));
   const socTone = ['dark-red','red','green','yellow','orange'].includes(color) ? color : '';
   const pvCount = pvCountOverride??detectPvCount(data, history);
@@ -274,11 +280,11 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
   ];
 
   const batteryDetails: Detail[] = [
+    ...(estimatedSoc || batteryBank ? [{ label: usableBatteryEnergyLabel, value: availableEnergy ?? 'Sin dato', highlight: true }] : []),
     { label: 'Estado de carga', value: Number.isFinite(soc) ? `${soc.toFixed(1)} %` : 'Sin estimación disponible' },
     ...(estimatedSoc ? [
       { label: 'Origen', value: 'Estimación Mi Solar' },
       { label: 'Energía restante en el banco', value: remainingEnergy ?? 'No disponible' },
-      { label: 'Energía disponible sobre la reserva', value: availableEnergy ?? 'No disponible' },
       { label: 'Voltaje promedio', value: measurement(['batteryVoltageAverage'], 2, 'V') },
       { label: 'Confianza', value: ({ high: 'Alta', medium: 'Media', low: 'Baja', insufficient: 'Datos insuficientes' })[String(data.batterySocConfidence)] || 'No disponible' },
       { label: 'Última medición SOC', value: typeof data.batterySocLastUpdate === 'string' ? new Date(data.batterySocLastUpdate).toLocaleString('es-CL', { timeZone: 'America/Santiago' }) : 'Sin dato' },
@@ -294,7 +300,8 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
       { label: 'Banco instalado', value: `${batteryBank.units} × ${batteryBank.model}` },
       { label: 'Capacidad nominal total', value: `${batteryBank.nominalKwh.toLocaleString('es-CL')} kWh` },
       { label: 'Capacidad utilizable total', value: `${batteryBank.usableKwh.toLocaleString('es-CL')} kWh` },
-      { label: 'Energía estimada por SOC', value: `${batteryConsistency.storedKwh.toLocaleString('es-CL', { maximumFractionDigits: 2 })} kWh` },
+      { label: 'Energía total restante en el banco', value: bankEnergy ? formatBatteryKwh(bankEnergy.remainingKwh) : 'Sin dato' },
+      { label: 'Reserva de referencia del banco (no es un ajuste del inversor)', value: formatBatteryKwh(Math.max(0, batteryBank.nominalKwh - batteryBank.usableKwh)) },
       { label: 'SOC inicial del día', value: batteryConsistency.startSoc == null ? 'No disponible' : `${batteryConsistency.startSoc.toFixed(1)} %` },
       { label: 'Saldo cargado del día', value: `${batteryConsistency.netTodayKwh.toLocaleString('es-CL', { maximumFractionDigits: 2 })} kWh` },
       { label: 'SOC esperado por balance', value: batteryConsistency.expectedSoc == null ? 'Pendiente' : `${batteryConsistency.expectedSoc.toFixed(1)} %` },
@@ -361,7 +368,7 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
     {!hideHeader?<header className="section-head"><div><small>{historical?'Flujo histórico':'Flujo instantáneo'}</small><h2>{historical?dateLabel:'Tu sistema ahora'}</h2></div><span className={`status-dot ${liveStatus==='En línea'?'is-fresh':'is-stale'}`}>{historical?'Sin animación':liveStatus}</span></header>:null}
     <div className="simple-energy-flow">
       <Node className="simple-solar" icon={PanelsTopLeft} title={pvCount === 2 ? 'Paneles · PV1 + PV2' : 'Paneles'} value={watts(solar)} status={solarStatus} accumulated={<><span>Hoy: {kwh(today.solar)} · PV1 {kwh(today.pv1)}{pvCount === 2 ? ` · PV2 ${kwh(today.pv2)}` : ''}</span>{daySolarPotentialKwh!=null?<small>Producción prevista hoy: <b>{kwh(daySolarPotentialKwh)}</b></small>:null}</>} details={solarDetails}/>
-      <Node className={socTone ? `simple-battery soc-tone-${socTone}` : 'simple-battery'} indicator={<BatterySocIcon soc={soc}/>} title={presentationMode?'Batería':`Batería · ${socLabel}`} value={presentationMode?socLabel:watts(Math.max(charge, discharge))} subtitle={estimatedSoc ? `${remainingEnergy ?? '— kWh'} restantes` : undefined} subtitleAfterValue={presentationMode} status={data.batteryDataStale ? 'SOC desactualizado' : batteryStatus} accumulated={<><span>Hoy: cargada {kwh(today.charge)} · entregada {kwh(today.discharge)}</span>{batteryConsistency&&batteryBank?<BatteryConsistencyBadge check={batteryConsistency} bank={batteryBank}/>:null}</>} details={batteryDetails}/>
+      <Node className={socTone ? `simple-battery soc-tone-${socTone}` : 'simple-battery'} indicator={<BatterySocIcon soc={soc}/>} title={presentationMode?'Batería':`Batería · ${socLabel}`} value={presentationMode?socLabel:watts(Math.max(charge, discharge))} subtitle={estimatedSoc || batteryBank ? availableEnergy ?? 'Sin dato' : undefined} subtitleAfterValue={presentationMode} status={data.batteryDataStale ? 'SOC desactualizado' : batteryStatus} accumulated={<><span>Hoy: cargada {kwh(today.charge)} · entregada {kwh(today.discharge)}</span>{batteryConsistency&&batteryBank?<BatteryConsistencyBadge check={batteryConsistency} bank={batteryBank}/>:null}</>} details={batteryDetails}/>
       <article className="simple-inverter" tabIndex={0}>
         <Server size={39}/><small className="simple-inverter-mode">Inversor <b>({outputPriority})</b></small><strong>{watts(inverterPower)}</strong><span>Operando</span>
         <div className={`simple-inverter-own-use${inverterMetrics.estimatedOwnConsumptionW == null ? ' is-unavailable' : ''}`}>

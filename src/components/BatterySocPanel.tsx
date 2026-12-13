@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { api } from '../services/api';
 import EChart from './EChart';
+import { usableBatteryEnergyLabel } from '../utils/batteryEnergy';
 
 type Settings = { [key: string]: number | boolean | [number, number][]; curve: [number, number][]; floatV: number; absorptionV: number; reserve: number; compensatedCorrection: boolean };
 type Point = Record<string, unknown>;
@@ -109,7 +110,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     ['Potencia (+ entrega / − carga)', val(d.batteryPower,'W')], ['Voltajes de referencia flotación / absorción', `${val(data.settings.floatV,'V')} / ${val(data.settings.absorptionV,'V')}`],
     ['Capacidad nominal', val(d.batteryCapacityWh,'kWh',1000)], ['Capacidad nominal / efectiva', `${val(d.batteryCapacityAh,'Ah')} / ${val(d.batteryEffectiveCapacityAh,'Ah')}`],
     ['Energía / carga restante', `${val(d.batteryRemainingWh,'kWh',1000)} / ${val(d.batteryRemainingAh,'Ah')}`],
-    ['Energía hasta la reserva', val(d.batteryAvailableWh,'kWh',1000)],
+    [usableBatteryEnergyLabel, val(d.batteryAvailableWh,'kWh',1000)],
     ['Energía del día, entrada / salida', `${val(d.batteryTodayChargeWh,'kWh',1000)} / ${val(d.batteryTodayDischargeWh,'kWh',1000)}`],
     ['Autonomía hasta reserva, instantánea / 15 min / 60 min', [d.batteryAutonomyMinutes,d.batteryAutonomy15Minutes,d.batteryAutonomy60Minutes].map(autonomy).join(' / ')],
     ['Última calibración', when(d.batterySocLastCalibration)], ['Tiempo desde calibración', val(d.batterySocCalibrationAgeMinutes,'min')],
@@ -129,7 +130,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     <h2>Batería · Puerto Montt</h2>
     {status && <p role="status">{status}</p>}
     {!d && !status && <p>Cargando SOC…</p>}
-    {d && <dl>{stats.map(([label, value], index) => <div key={label} className={index < 2 && d.batterySocWarning ? 'soc-tone-red' : ''}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+    {d && <dl>{stats.map(([label, value], index) => <div key={label} className={label === usableBatteryEnergyLabel ? 'battery-reserve-highlight' : index < 2 && d.batterySocWarning ? 'soc-tone-red' : ''}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
     {d && <div><label>Confirmación de flotación <progress value={Number(d.batteryFloatProgress || 0)} max={100}/></label>
       {Array.isArray(d.batteryFloatMissing) && d.batteryFloatMissing.length > 0 &&
         <p>Por confirmar: {d.batteryFloatMissing.map((condition) => conditions[String(condition)]).filter(Boolean).join(', ')}.</p>}

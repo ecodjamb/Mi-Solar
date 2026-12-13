@@ -1151,4 +1151,10 @@
 .simple-battery.soc-tone-green .soc-battery-fill { fill: #44d995; }
 .simple-battery.soc-tone-yellow .soc-battery-fill { fill: #f2cb48; }
 .simple-battery.soc-tone-orange .soc-battery-fill { fill: #fa9e55; }
-.simple-battery .simple-flow-node-main small.simple-battery-reserve { font-size: .82em; font-weight: 600; color: #bfd6d0; line-height: 1.2; }
+.battery-reserve-highlight { background: rgba(57, 183, 130, .13); border-radius: 8px; }
+.simple-battery .simple-flow-node-main > div { min-width: 0; }
+.simple-battery .simple-flow-node-main .simple-battery-reserve { margin: 4px 0; padding: 4px 6px; border-inline-start: 2px solid #68dda6; }
+.simple-battery .simple-flow-node-main .simple-battery-reserve b { display: block; color: #9ff2c5; font-size: clamp(13px, 1.4vw, 21px); line-height: 1.12; white-space: nowrap; }
+.simple-battery .simple-flow-node-main .simple-battery-reserve small { padding: 0; color: #d2e9df; font-size: clamp(9px, 1.05vw, 15px); line-height: 1.15; font-weight: 650; }
+.flow-details-popover.flow-details-portal dl > .battery-reserve-highlight { padding: 8px; margin-bottom: 3px; }
+.flow-details-popover .battery-reserve-highlight dd, .soc-panel .battery-reserve-highlight dd { color: #9ff2c5; font-weight: 800; }
