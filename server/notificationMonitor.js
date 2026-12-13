@@ -5,6 +5,7 @@ import { listDueWaterReminders } from './waterCosts.js';
 import { listDueUtilityBillReminders } from './utilityBills.js';
 import { latestCanonical } from './providerStore.js';
 import { canonicalToLegacy } from './canonicalTelemetry.js';
+import { presentBatteryCanonical } from './batterySocStore.js';
 
 const PV1_KEYS = ['pvInputPower1', 'pvPower1', 'powerPv1', 'solarPower1', 'pv1Power', 'pvPowerInput1'];
 const PV2_KEYS = ['pvInputPower2', 'pvPower2', 'powerPv2', 'solarPower2', 'pv2Power', 'pvPowerInput2'];
@@ -181,7 +182,10 @@ async function evaluateBatteryAfterSunset(site, row, provider, sampledAt, now = 
   }
   if (previous?.metadata?.lastDate === today) return { status: 'already-notified', assessment };
   const profile = automationSiteProfile(site.deviceSn);
-  const body = `Ahora ya se fue el sol y ${profile.label} está funcionando con batería (${Math.round(assessment.dischargeW).toLocaleString('es-CL')} W). Apaga los artefactos que no necesites para cuidar la carga disponible.`;
+  const estimatedSoc = row.batterySocCalculated;
+  const socNote = typeof estimatedSoc === 'number' && !row.batteryDataStale
+    ? ` Batería estimada: ${Math.round(estimatedSoc)} %.` : '';
+  const body = `Ahora ya se fue el sol y ${profile.label} está funcionando con batería (${Math.round(assessment.dischargeW).toLocaleString('es-CL')} W).${socNote} Apaga los artefactos que no necesites para cuidar la carga disponible.`;
   const pushed = await sendSiteNotification(
     site.siteId,
     'battery_after_sunset',
@@ -263,7 +267,7 @@ async function monitorSite(site) {
     if (!freshest.sample || freshest.stale) throw new Error('No existe telemetría reciente y confiable de i.Solar ni WatchPower.');
     const provider = freshest.sample.provider;
     const sampledAt = freshest.sample.timestamp;
-    const realtime = canonicalToLegacy(freshest.sample.canonical);
+    const realtime = canonicalToLegacy(await presentBatteryCanonical(site.siteId, freshest.sample.canonical));
     const recovery = await notifyServiceHealthy(site);
     // WatchPower puede publicar 0 W de red cuando simplemente no hay
     // intercambio. Sin voltaje/frecuencia explícitos eso no prueba un corte.

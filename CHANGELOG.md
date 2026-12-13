@@ -1,3 +1,11 @@
+# Mi Solar v8.81.1
+
+- El SOC de Puerto Montt confirma la flotación una vez por ciclo, conserva el balance de Ah y agrega voltaje compensado y diagnóstico histórico.
+
+# Mi Solar v8.81.0
+
+- Puerto Montt presenta el SOC de Mi Solar con historial separado, parámetros técnicos y avisos de calidad. Conserva la telemetría original y la fuente de las automatizaciones.
+
 # Mi Solar v8.80.5
 
 - Aguas registra boletas y lecturas manualmente, admite fotos y documentos como respaldo y organiza las lecturas por el término facturado. Se pueden editar o eliminar boletas y lecturas.

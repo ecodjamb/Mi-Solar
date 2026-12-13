@@ -63,6 +63,7 @@ const CostsPage=lazySection(()=>import('./components/CostsPage'));
 const ProgrammingPage=lazySection(()=>import('./components/ProgrammingPage'));
 const IntegrationsPage=lazySection(()=>import('./components/IntegrationsPage'));
 const EquipmentPage=lazySection(()=>import('./components/EquipmentPage'));
+const BatterySocPanel=lazySection(()=>import('./components/BatterySocPanel'));
 const WaterCostsPage=lazySection(()=>import('./components/WaterCostsPage'));
 const UsersPage=lazySection(()=>import('./components/UsersPage'));
 const FamilyFinancePage=lazySection(()=>import('./components/FamilyFinancePage'));
@@ -155,7 +156,7 @@ export default function App(){
   const [homeDate,setHomeDate]=useState(formatSiteDate());
   const [historicalDayRows,setHistoricalDayRows]=useState<HistoryRow[]>([]);
   const [historicalDayLoading,setHistoricalDayLoading]=useState(false);
-  const [peerSolar,setPeerSolar]=useState<{deviceSn:string;siteLabel:string;power:number;soc:number|null;updatedAt:Date|null}|null>(null);
+  const [peerSolar,setPeerSolar]=useState<{deviceSn:string;siteLabel:string;power:number;soc:number|null;socWarning?:boolean;updatedAt:Date|null}|null>(null);
   const [projectionHistory,setProjectionHistory]=useState<DailyEnergy[]>([]);
   const [rollingHistory,setRollingHistory]=useState<DailyEnergy[]>([]);
   const [rollingHistoryLoading,setRollingHistoryLoading]=useState(false);
@@ -713,7 +714,7 @@ export default function App(){
     let active=true;
     const siteLabel=siteProfile(peerDevice.nickName||'').shortLabel;
     const cached=readSiteCache(peerDevice.deviceSn,'isolar')?.realtime;
-    if(cached)setPeerSolar({deviceSn:peerDevice.deviceSn,siteLabel,power:pvPower(cached,1)+pvPower(cached,2),soc:Number.isFinite(batterySoc(cached))?batterySoc(cached):null,updatedAt:null});
+    if(cached)setPeerSolar({deviceSn:peerDevice.deviceSn,siteLabel,power:pvPower(cached,1)+pvPower(cached,2),soc:Number.isFinite(batterySoc(cached))?batterySoc(cached):null,socWarning:cached.batterySocWarning===true,updatedAt:null});
     const loadPeerSolar=async()=>{
       if(document.visibilityState!=='visible')return;
       try{
@@ -725,7 +726,7 @@ export default function App(){
         const value=result.data||{};
         writeSiteCache(peerDevice.deviceSn,{realtime:value},'isolar');
         const soc=batterySoc(value);
-        setPeerSolar({deviceSn:peerDevice.deviceSn,siteLabel,power:pvPower(value,1)+pvPower(value,2),soc:Number.isFinite(soc)?soc:null,updatedAt:new Date()});
+        setPeerSolar({deviceSn:peerDevice.deviceSn,siteLabel,power:pvPower(value,1)+pvPower(value,2),soc:Number.isFinite(soc)?soc:null,socWarning:value.batterySocWarning===true,updatedAt:new Date()});
       }catch{
         // Se conserva el último valor válido de la otra instalación.
       }
@@ -806,7 +807,7 @@ export default function App(){
         {peerDevice&&<aside className="peer-solar-strip" aria-live="polite">
           <span className="peer-solar-dot" aria-hidden="true"/>
           <span><b>{siteProfile(peerDevice.nickName||'').shortLabel}</b><small>Producción y batería</small></span>
-          <strong>{peerSolar?.deviceSn===peerDevice.deviceSn?watts(peerSolar.power):'Consultando…'}<small>SOC {peerSolar?.deviceSn===peerDevice.deviceSn&&peerSolar.soc!=null?`${peerSolar.soc.toFixed(0)}%`:'—'}</small></strong>
+          <strong>{peerSolar?.deviceSn===peerDevice.deviceSn?watts(peerSolar.power):'Consultando…'}<small className={peerSolar?.socWarning?'soc-tone-red':undefined}>SOC {peerSolar?.deviceSn===peerDevice.deviceSn&&peerSolar.soc!=null?`${peerSolar.soc.toFixed(0)}%`:'—'}</small></strong>
           {peerSolar?.updatedAt&&<small>ahora</small>}
         </aside>}
         <SimpleEnergyFlow data={displayedData} history={homeRows} today={homeEnergy} gridLabel={gridSourceLabel} pvCountOverride={pvCount} historical={isHistoricalDay} dateLabel={new Date(`${homeDate}T12:00`).toLocaleDateString('es-CL',{dateStyle:'long'})} liveStatus={liveStatus} outputPriorityOverride={isHistoricalDay?null:storedOutputPriority} batteryBank={profile.key==='arrayan'?ARRAYAN_BATTERY_BANK:null} inverterProfile={profile.key==='arrayan'?ARRAYAN_INVERTER:null} daySolarPotentialKwh={daySolarPotentialKwh}/>
@@ -861,6 +862,7 @@ export default function App(){
         {page==='costs'&&<CostsPage key={`${selected}:${source}`} deviceSn={selected} siteLabel={siteLabel} gridLabel={gridSourceLabel} provider={source} today={today} week={week} currentMonth={month} tariff={tariff} onTariffChange={value=>{setTariff(value);localStorage.setItem(siteStorageKey('tariffCLP',device?.nickName||''),String(value))}}/>}
 
         {page==='equipment'&&<EquipmentPage deviceSn={selected} siteLabel={siteLabel} realtime={validatedRealtime} summary={summary} gridLabel={gridSourceLabel} today={today} week={week} month={month} lastSectionUpdate={lastSectionUpdate} quality={quality} solarModel={solarModel}/>}
+        {page==='equipment'&&profile.key==='puerto-montt'&&<BatterySocPanel key={selected} deviceSn={selected} canManage={actionAllowed('credentials.manage')}/>}
         {page==='programming'&&<>{source==='watchpower'?<section className="panel provider-readonly-notice"><h2>WatchPower: solo lectura para el inversor</h2><p>Las automatizaciones de piscina pueden usar esta telemetría. Los cambios de Output y Redischarge requieren i.Solar.</p></section>:null}<ProgrammingPage deviceSn={selected} siteId={selectedProviderSite?.id} siteLabel={siteLabel} currentTime={clock} tomorrowDate={tomorrowDate} tomorrowForecast={forecastTomorrow} canManage={actionAllowed('credentials.manage')} activeProvider={source} liveTelemetry={domoticsTelemetry}/></>}
         {page==='integrations'&&<IntegrationsPage siteLabel={siteLabel} siteId={selectedProviderSite?.id} mode="domotics" activeProvider={source} liveTelemetry={domoticsTelemetry}/>}
         {page==='water'&&waterEnabled&&<WaterCostsPage key={selected} deviceSn={selected} siteLabel={siteLabel}/>}

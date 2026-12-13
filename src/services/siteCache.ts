@@ -28,6 +28,9 @@ export function readSiteCache(deviceSn: string, provider = 'isolar'): SiteCacheP
     const parsed = JSON.parse(raw) as SiteCachePayload;
     // No reutilizar datos con más de 24 horas; evita mezclar días antiguos.
     if (!parsed.savedAt || Date.now() - parsed.savedAt > 24 * 60 * 60_000) return null;
+    if (['site:3','96322507118828'].includes(deviceSn) &&
+      [parsed.realtime, parsed.summary, parsed.dayRows?.[0], parsed.weekRows?.[0], parsed.monthRows?.[0]]
+        .some(row => row && !Object.hasOwn(row, 'batterySocCalculated'))) return null;
     // Las versiones anteriores guardaban la respuesta viva de i.Solar antes
     // de pasar por el modelo canónico. Se conservan sus históricos, pero esa
     // fotografía instantánea no puede volver a alimentar el diagrama.

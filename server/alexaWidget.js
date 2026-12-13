@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { findSiteId, rest } from './archive.js';
+import { batterySocSnapshot, isPuertoMontt } from './batterySocStore.js';
 
 const PLACEHOLDER = '--';
 const TZ = 'America/Santiago';
@@ -60,10 +61,12 @@ export async function readAlexaWidgetSnapshot({
   }
   const siteId = await lookupSite(String(deviceSn));
   if (!siteId) return emptySnapshot();
+  const puertoMontt = isPuertoMontt(siteId) && isPuertoMontt(deviceSn);
   const path = `energy_samples?site_id=eq.${encodeURIComponent(siteId)}&select=sample_at,solar_w,pv1_w,pv2_w,load_w,grid_w,grid_active,battery_soc,battery_charge_w,battery_discharge_w&order=sample_at.desc&limit=1`;
   const rows = await query(path);
   const sample = Array.isArray(rows) ? rows[0] : null;
   if (!sample) return emptySnapshot();
+  const estimated = puertoMontt ? await batterySocSnapshot().then((v) => v.telemetry).catch(() => null) : null;
   const dayStart = new Intl.DateTimeFormat('en-CA', {
     timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit'
   }).format(now);
@@ -82,9 +85,10 @@ export async function readAlexaWidgetSnapshot({
   const solar = Math.max(0, Number(sample.solar_w) || 0);
   const load = Math.max(0, Number(sample.load_w) || 0);
   return {
-    sitio: 'El Arrayán', generacion: formatKw(solar),
+    sitio: puertoMontt ? 'Puerto Montt' : 'El Arrayán', generacion: formatKw(solar),
     pv1: formatKw(sample.pv1_w), pv2: formatKw(sample.pv2_w),
-    consumo: formatKw(load), bateria: formatPercent(sample.battery_soc),
+    consumo: formatKw(load), bateria: formatPercent(puertoMontt ? estimated?.batterySoc : sample.battery_soc),
+    ...(puertoMontt ? { bateriaColor: estimated?.batterySocColor ?? null, bateriaDesactualizada: estimated?.batteryDataStale ?? true } : {}),
     red: formatKw(Math.abs(gridWatts)), carga: formatKw(charging),
     descarga: formatKw(discharging),
     solarActivo: solar > 20, consumoActivo: load > 20,

@@ -10,6 +10,14 @@ const read = (row, keys) => {
   return null;
 };
 
+function chargerStage(value) {
+  const stage = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (['float','floating','float charge','flotation','flotación'].includes(stage)) return 'float';
+  if (['absorption','absorb','cv'].includes(stage)) return 'absorption';
+  if (['bulk','cc'].includes(stage)) return 'bulk';
+  return null;
+}
+
 function dateInTimezone(raw, timeZone) {
   const match = String(raw).trim().replace(/\//g, '-').match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
   if (!match) return null;
@@ -36,10 +44,12 @@ function timestampInfo(rawTimestamp, assumedTimezone = 'America/Santiago') {
     const normalized = original.trim().replace(/\//g, '-').replace(' ', 'T');
     parsed = /(Z|[+-]\d{2}:?\d{2})$/i.test(normalized) ? new Date(normalized) : dateInTimezone(original, assumedTimezone);
   }
-  if (!parsed || Number.isNaN(parsed.getTime())) parsed = new Date();
+  const timestampValid = Boolean(parsed && Number.isFinite(parsed.getTime()));
+  if (!timestampValid) parsed = new Date();
   const utc = parsed.toISOString();
   return {
     provider_timestamp: original,
+    timestamp_valid: timestampValid,
     provider_timezone: assumedTimezone,
     sampled_at_utc: utc,
     sampled_at_local: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Santiago', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' }).format(parsed),
@@ -90,6 +100,7 @@ export function normalizeISolar(row = {}, summary = {}) {
     },
     inverter: {
       mode: merged.workMode ?? merged.inverterMode ?? null, output_priority: merged.outputSourcePriority ?? null, charging_priority: merged.chargerSourcePriority ?? null,
+      charger_stage: chargerStage(merged.chargerStage ?? merged.batteryChargeStage),
       status: merged.statusInverter ?? merged.deviceStatus ?? merged.status ?? null,
       temperature: read(merged,['innerTemperature','inverterTemperature','temperature','temperature1']),
       heatsink_temperature: read(merged,['maxTemperature','radiatorTemperature','heatSinkTemperature','heatsinkTemperature','temperature2']),
@@ -212,7 +223,7 @@ export function normalizeWatchPower(payload = {}) {
     battery: { voltage: batteryVoltage, current: batteryCurrent, power: batteryPower, soc: read(values,['bt_battery_capacity']), direction: batteryCurrent == null ? null : batteryCurrent > 0 ? 'discharging' : batteryCurrent < 0 ? 'charging' : 'idle', charge_current: chargeCurrent, discharge_current: dischargeCurrent, temperature: read(values,['bt_battery_temperature']) },
     output: { voltage: read(values,['bt_ac_output_voltage']), current: read(values,['bt_ac_output_current']), frequency: read(values,['bt_grid_ac_frequency','bt_grid_AC_frequency','bt_ac_output_frequency']) },
     load: { active_power: active, apparent_power: apparent, reactive_power: reactive, percent: read(values,['bt_output_load_percent']), energy_today: read(values,['gd_load_energy_today']), energy_total: read(values,['gd_load_energy_total']) },
-    inverter: { mode: operatingMode, output_priority: values.bse_output_source_priority ?? null, charging_priority: values.bse_charger_source_priority ?? null, status: values.sy_status ?? values.bc_load_status ?? null, temperature: read(values,['bt_inverter_temperature','bt_inner_temperature']), heatsink_temperature: read(values,['bt_radiator_temperature','bt_heatsink_temperature','bt_heat_sink_temperature','bt_dc_dc_temperature']), warning_code: values.sy_warning_code ?? null, fault_code: values.sy_fault_code ?? null },
+    inverter: { mode: operatingMode, output_priority: values.bse_output_source_priority ?? null, charging_priority: values.bse_charger_source_priority ?? null, charger_stage: chargerStage(values.bt_charger_stage ?? values.charger_stage), status: values.sy_status ?? values.bc_load_status ?? null, temperature: read(values,['bt_inverter_temperature','bt_inner_temperature']), heatsink_temperature: read(values,['bt_radiator_temperature','bt_heatsink_temperature','bt_heat_sink_temperature','bt_dc_dc_temperature']), warning_code: values.sy_warning_code ?? null, fault_code: values.sy_fault_code ?? null },
     device: { model: values.sy_model ?? null, serial: payload?.device?.sn ?? null, firmware_main: values.sy_main_cpu1_firmware_version ?? null, firmware_secondary: values.sy_main_cpu2_firmware_version ?? null },
     logger: { serial: payload?.device?.pn ?? null, status: values.logger_status ?? null, firmware: values.logger_firmware ?? null },
     time: timestamp.time,
@@ -245,6 +256,7 @@ export function canonicalToLegacy(canonical = {}) {
     batteryChargingPower: batteryPower < 0 ? Math.abs(batteryPower) : 0,
     batteryDischargingPower: batteryPower > 0 ? batteryPower : 0,
     batteryCapacity: canonical.battery?.soc,
+    ...canonical.misolar_soc,
     batteryVoltage: canonical.battery?.voltage,
     batteryCurrent: canonical.battery?.current,
     batteryChargingCurrent: canonical.battery?.charge_current,

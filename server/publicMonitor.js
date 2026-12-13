@@ -1,6 +1,7 @@
 import { canonicalToLegacy } from './canonicalTelemetry.js';
 import { latestCanonical, providerHistorySeries, publicProviderCatalog } from './providerStore.js';
 import { storedForecastForDate } from './solarProjection.js';
+import { presentBatteryCanonical, presentSocHistory } from './batterySocStore.js';
 
 const SITE_TIME_ZONE = 'America/Santiago';
 const PUBLIC_REALTIME_FIELDS = [
@@ -8,6 +9,10 @@ const PUBLIC_REALTIME_FIELDS = [
   'pvInputPower1', 'pvInputPower2', 'pvInputVoltage1', 'pvInputCurrent1', 'pvInputVoltage2', 'pvInputCurrent2',
   'acOutputActivePowerTotal', 'acOutputApparentPowerTotal', 'gridPowerInputActiveTotal', 'statusGrid',
   'batteryChargingPower', 'batteryDischargingPower', 'batteryCapacity', 'batteryVoltage', 'batteryCurrent',
+  'batterySoc', 'batterySocCalculated', 'batterySocVoltage', 'batterySocWarning', 'batterySocLevel', 'batterySocColor',
+  'batteryLow', 'batteryCritical', 'batteryAutonomyMinutes',
+  'batterySocMethod', 'batterySocConfidence', 'batterySocLastUpdate', 'batteryDataStale', 'batterySocPendingCalibration',
+  'batterySocPendingSynchronization', 'batteryFloatState', 'batteryFloatProgress',
   'acOutputVoltage', 'acOutputFrequency', 'inverterTemperature', 'radiatorTemperature', 'statusInverter',
   'fault1', 'warning1', 'workMode', 'outputSourcePriority', 'deviceModel', 'mainCpuFirmware',
   'secondaryCpuFirmware', 'loggerFirmware', 'ratedOutputPowerW', 'ratedOutputPowerVa', 'mpptTrackerCount'
@@ -34,7 +39,10 @@ function pickPublicFields(source, fields) {
 }
 
 export function sanitizeMonitorRealtime(canonical) {
-  return pickPublicFields(canonicalToLegacy(canonical || {}), PUBLIC_REALTIME_FIELDS);
+  const row = pickPublicFields(canonicalToLegacy(canonical || {}), PUBLIC_REALTIME_FIELDS);
+  return canonical?.misolar_soc && row.batterySocCalculated == null
+    ? { ...row, batteryCapacity: null, batterySoc: null, batterySocCalculated: null }
+    : row;
 }
 
 export function sanitizeMonitorHistory(row) {
@@ -95,9 +103,11 @@ async function publicSiteSnapshot(site, today, from, to) {
   if (!latest) {
     return { id: site.id, key: site.siteKey, name: site.name, available: false, realtime: {}, history: [], forecastTodayKwh: null };
   }
-  const [history, forecast] = await Promise.all([
-    providerHistorySeries(site.siteKey, latest.provider, from, to, 'hour').catch(() => []),
-    storedForecastForDate(site.siteKey, today).catch(() => null)
+  const [history, forecast, canonical] = await Promise.all([
+    providerHistorySeries(site.siteKey, latest.provider, from, to, 'hour')
+      .then((rows) => presentSocHistory(site.id, rows, from, to, 'hour')).catch(() => []),
+    storedForecastForDate(site.siteKey, today).catch(() => null),
+    presentBatteryCanonical(site.id, latest.sample.canonical)
   ]);
   return {
     id: site.id,
@@ -106,7 +116,7 @@ async function publicSiteSnapshot(site, today, from, to) {
     available: true,
     provider: latest.provider,
     sampledAt: latest.sample.sampled_at || latest.sample.received_at || null,
-    realtime: sanitizeMonitorRealtime(latest.sample.canonical),
+    realtime: sanitizeMonitorRealtime(canonical),
     history: history.map(sanitizeMonitorHistory),
     forecastTodayKwh: Number.isFinite(Number(forecast?.forecastKwh)) ? Number(forecast.forecastKwh) : null
   };

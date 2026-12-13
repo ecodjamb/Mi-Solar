@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { rest, readArchiveSeries, readEnergySamples } from './archive.js';
+import { presentSocHistory } from './batterySocStore.js';
 import { familyDashboard } from './familyFinance.js';
 import { privateRpc } from './privateRpc.js';
 
@@ -104,7 +105,7 @@ async function readEnergy(siteId, args) {
   const r = range(args, 7);
   const resolution = args.resolucion === 'hora' || r.days <= 3 ? 'hour' : 'day';
   const result = await readArchiveSeries(`site:${siteId}`, r.startIso, r.endIso, resolution);
-  const rows = compactEnergy(result.rows || []);
+  const rows = compactEnergy(await presentSocHistory(siteId, result.rows || [], r.startIso, r.endIso, resolution));
   return { periodo: { desde: r.from, hasta: r.to, dias: r.days, resolucion: resolution === 'hour' ? 'hora' : 'día' }, totales: energyTotals(result.rows || []), filas: rows.slice(0, rowLimit(null, 400, 500)), cantidad_filas: rows.length };
 }
 

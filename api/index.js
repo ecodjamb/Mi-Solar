@@ -32,6 +32,7 @@ import {
   withISolarProviderSession
 } from '../server/providerStore.js';
 import { canonicalToLegacy } from '../server/canonicalTelemetry.js';
+import { batterySocHistory, batterySocSnapshot, configureBatterySoc, isPuertoMontt, presentBatteryCanonical, presentProviderResult, presentSocHistory, presentSocRow } from '../server/batterySocStore.js';
 import { createUser, listUsers, resetUserPassword, revokeUserSessions, updateUser } from '../server/userAdmin.js';
 import { createAllowance, createExpenseMovement, createLoan, endAllowance, familyDashboard, generateAllowanceObligations, readFinancialAttachment, recordLoanPayment, reviewExpenseMovement, reviewLoan, reviewLoanPayment, shareExpenseAccount, updateAllowance, updateExpenseMovement, voidExpenseMovement } from '../server/familyFinance.js';
 import { extractFinancialReceipt } from '../server/financialReceiptAi.js';
@@ -372,7 +373,7 @@ export default async function handler(req, res) {
       const account = await saveProviderCredentials({ siteId: Number(providerCredentials[1]), provider: providerCredentials[2], username: body.username, password: body.password, actorUserId: actor.user.id });
       try {
         const synchronization = await syncProviderIfDue({ siteId: Number(providerCredentials[1]), provider: providerCredentials[2], minimumSeconds: 60 });
-        return sendJson(res, 200, { account, connection: { ok: true }, synchronization });
+        return sendJson(res, 200, { account, connection: { ok: true }, synchronization: await presentProviderResult(synchronization, providerCredentials[1]) });
       } catch (error) {
         // Las credenciales quedan guardadas aunque el proveedor esté caído. El
         // estado exacto y sanitizado queda visible para poder corregirlo.
@@ -387,14 +388,26 @@ export default async function handler(req, res) {
     const providerTest = route.match(/^sites\/(\d+)\/providers\/(isolar|watchpower)\/test$/);
     if (providerTest && method === 'POST') {
       await requireAppPermission(req, 'credentials.manage');
-      return sendJson(res, 200, await syncProviderIfDue({ siteId: Number(providerTest[1]), provider: providerTest[2], minimumSeconds: 60 }));
+      return sendJson(res, 200, await presentProviderResult(await syncProviderIfDue({ siteId: Number(providerTest[1]), provider: providerTest[2], minimumSeconds: 60 }), providerTest[1]));
     }
 
     const providerSync = route.match(/^sites\/(\d+)\/providers\/(isolar|watchpower)\/sync$/);
     if (providerSync && method === 'POST') {
       await requireAppPermission(req, 'solar.view');
       await rest('rpc/misolar_touch_visible_backend',{method:'POST',body:'{}'}).catch(()=>console.warn('Visible activity heartbeat unavailable.'));
-      return sendJson(res, 200, await syncProviderIfDue({ siteId: Number(providerSync[1]), provider: providerSync[2], minimumSeconds: 60 }));
+      return sendJson(res, 200, await presentProviderResult(await syncProviderIfDue({ siteId: Number(providerSync[1]), provider: providerSync[2], minimumSeconds: 60 }), providerSync[1]));
+    }
+
+    const socRoute = route.match(/^devices\/([^/]+)\/battery-soc(?:\/(history|settings))?$/);
+    if (socRoute && isPuertoMontt(decodeURIComponent(socRoute[1]))) {
+      if (method === 'GET') {
+        await requireAppPermission(req, 'solar.view');
+        return sendJson(res, 200, socRoute[2] === 'history' ? await batterySocHistory() : await batterySocSnapshot());
+      }
+      if (method === 'PATCH' && socRoute[2] === 'settings') {
+        const session = await requireAppPermission(req, 'credentials.manage');
+        return sendJson(res, 200, await configureBatterySoc(parseBody(req), session.user.id));
+      }
     }
 
     const providerRefresh = route.match(/^sites\/(\d+)\/providers\/(isolar|watchpower)\/refresh$/);
@@ -405,10 +418,11 @@ export default async function handler(req, res) {
       const provider = providerRefresh[2];
       const synchronization = await syncProviderRealtimeIfDue({ siteId, provider, minimumSeconds: 300 });
       const sample = await latestCanonical(siteId, provider);
+      if (sample) sample.canonical = await presentBatteryCanonical(siteId, sample.canonical);
       const legacy = sample?.canonical ? canonicalToLegacy(sample.canonical) : null;
       const balance = sample?.canonical?.quality?.energy_balance || null;
       console.log('[provider/refresh] atomic sample', { siteId, provider, sampledAt: sample?.sampled_at || null, receivedAt: sample?.received_at || null, balance });
-      return sendJson(res, 200, { ...synchronization, sample, legacy, provider });
+      return sendJson(res, 200, { ...await presentProviderResult(synchronization, siteId), sample, legacy, provider });
     }
 
     const isolarForceTransmit = route.match(/^sites\/(\d+)\/providers\/isolar\/force-transmit$/);
@@ -416,6 +430,7 @@ export default async function handler(req, res) {
       await requireAppPermission(req, 'solar.view');
       await rest('rpc/misolar_touch_visible_backend',{method:'POST',body:'{}'}).catch(()=>console.warn('Visible activity heartbeat unavailable.'));
       const result = await forceISolarRealtimeNow({ siteId: Number(isolarForceTransmit[1]) });
+      result.canonical = await presentBatteryCanonical(isolarForceTransmit[1], result.canonical);
       return sendJson(res, 200, {
         ...result,
         realtime: result.canonical ? canonicalToLegacy(result.canonical) : null,
@@ -434,6 +449,7 @@ export default async function handler(req, res) {
     if (providerLatest && method === 'GET') {
       await requireAppViewIfEnabled(req);
       const sample = await latestCanonical(Number(providerLatest[1]), providerLatest[2]);
+      if (sample) sample.canonical = await presentBatteryCanonical(providerLatest[1], sample.canonical);
       return sendJson(res, 200, { sample, legacy: sample?.canonical ? canonicalToLegacy(sample.canonical) : null, provider: providerLatest[2] });
     }
 
@@ -444,7 +460,12 @@ export default async function handler(req, res) {
       const to = String(req.query?.to || '');
       if (!from || !to || !Number.isFinite(Date.parse(from)) || !Number.isFinite(Date.parse(to))) return sendJson(res, 400, { error: 'Rango histórico inválido.' });
       const samples = await providerHistory(Number(providerHistoryRoute[1]), providerHistoryRoute[2], from, to);
-      return sendJson(res, 200, { samples: samples.map((sample) => ({ ...sample, legacy: canonicalToLegacy(sample.canonical) })), provider: providerHistoryRoute[2] });
+      const legacyRows = await presentSocHistory(providerHistoryRoute[1], samples.map((sample) => canonicalToLegacy(sample.canonical)), new Date(from).toISOString(), new Date(to).toISOString());
+      return sendJson(res, 200, { samples: samples.map((sample, index) => ({
+        ...sample, canonical: isPuertoMontt(providerHistoryRoute[1]) ? {
+          ...sample.canonical, battery: { ...sample.canonical.battery, soc: legacyRows[index].batterySoc }
+        } : sample.canonical, legacy: legacyRows[index]
+      })), provider: providerHistoryRoute[2] });
     }
 
     const isolarHistoryRepair = route.match(/^sites\/(\d+)\/providers\/isolar\/history-repair$/);
@@ -499,7 +520,7 @@ export default async function handler(req, res) {
       } catch (cause) {
         archiveError = cause instanceof Error ? cause.message : 'No fue posible comprobar el archivo permanente.';
       }
-      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.80.5', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.1', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
     }
 
     if (method === 'POST' && route === 'automation/run') {
@@ -932,9 +953,10 @@ export default async function handler(req, res) {
         console.error('Live summary:', summaryError);
       }
       try { await archiveRows(sn, [realtimeData], { bucketMinutes: 5 }); } catch (archiveError) { console.error('Archive live:', archiveError); }
+      const soc = isPuertoMontt(sn) ? await batterySocSnapshot().then((v) => v.telemetry).catch(() => ({})) : null;
       return sendJson(res, 200, {
-        realtime: realtimeData,
-        summary: summaryData,
+        realtime: soc ? { ...presentSocRow(realtimeData, soc.batterySoc ?? null), ...soc } : realtimeData,
+        summary: soc ? { ...presentSocRow(summaryData, soc.batterySoc ?? null), ...soc } : summaryData,
         partial,
         receivedAt: new Date().toISOString(),
         source: 'tumcapp-live'
@@ -951,7 +973,9 @@ export default async function handler(req, res) {
       });
       session.token = result.token;
       try { await archiveRows(sn, [result.payload.data || {}], { bucketMinutes: 5 }); } catch (archiveError) { console.error('Archive realtime:', archiveError); }
-      return sendJson(res, 200, { data: result.payload.data || {} }, { 'Set-Cookie': sessionCookie(session) });
+      const data = result.payload.data || {};
+      const soc = isPuertoMontt(sn) ? await batterySocSnapshot().then((v) => v.telemetry).catch(() => ({})) : null;
+      return sendJson(res, 200, { data: soc ? { ...presentSocRow(data, soc.batterySoc ?? null), ...soc } : data }, { 'Set-Cookie': sessionCookie(session) });
     }
 
     const history = route.match(/^devices\/([^/]+)\/history$/);
@@ -994,8 +1018,14 @@ export default async function handler(req, res) {
         pageNum += 1;
       }
       try { await archiveRows(sn, list); } catch (archiveError) { console.error('Archive history:', archiveError); }
+      const historicalDates = (value) => new Date(String(value).replace(' ', 'T')+'+08:00');
+      const intervalStart = historicalDates(startDate), intervalEnd = historicalDates(endDate);
+      const rows = isPuertoMontt(sn) && Number.isFinite(+intervalStart) && Number.isFinite(+intervalEnd)
+        ? await presentSocHistory(sn, list, intervalStart.toISOString(), intervalEnd.toISOString(), 'minute',
+          (row) => row.currentTime ?? row.createTime ?? row.collectTime ?? row.dataTime ?? row.time)
+        : isPuertoMontt(sn) ? list.map((row) => presentSocRow(row, null)) : list;
       return sendJson(res, 200, {
-        list,
+        list: rows,
         total,
         truncated: list.length < total,
         pages: pageNum,
@@ -1012,7 +1042,9 @@ export default async function handler(req, res) {
       const end = String(req.query?.end || '');
       if (!start || !end || !Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end))) return sendJson(res, 400, { error: 'Rango de archivo inválido.' });
       const stored = await readArchive(sn, new Date(start).toISOString(), new Date(end).toISOString());
-      return sendJson(res, 200, { list: stored.rows, total: stored.rows.length, source: 'misolar-archive', configured: stored.configured });
+      const rows = await presentSocHistory(sn, stored.rows, new Date(start).toISOString(), new Date(end).toISOString(), 'minute',
+        (row) => row.currentTime ?? row.createTime ?? row.collectTime ?? row.dataTime ?? row.time);
+      return sendJson(res, 200, { list: rows, total: rows.length, source: 'misolar-archive', configured: stored.configured });
     }
 
     const archiveSeries = route.match(/^devices\/([^/]+)\/archive-series$/);
@@ -1028,7 +1060,8 @@ export default async function handler(req, res) {
       const stored = provider === 'watchpower'
         ? { rows: await providerHistorySeries(sn, provider, new Date(start).toISOString(), new Date(end).toISOString(), resolution), configured: true, resolution }
         : await readArchiveSeries(sn, new Date(start).toISOString(), new Date(end).toISOString(), resolution);
-      return sendJson(res, 200, { list: stored.rows, total: stored.rows.length, source: `misolar-archive-${provider}`, provider, resolution: stored.resolution, configured: stored.configured });
+      const rows = await presentSocHistory(sn, stored.rows, new Date(start).toISOString(), new Date(end).toISOString(), resolution);
+      return sendJson(res, 200, { list: rows, total: rows.length, source: `misolar-archive-${provider}`, provider, resolution: stored.resolution, configured: stored.configured });
     }
 
     const utilityBillDocument = route.match(/^devices\/([^/]+)\/utility-bills\/documents\/(\d+)$/);
@@ -1303,7 +1336,9 @@ export default async function handler(req, res) {
         params: { deviceSn: sn }, token: session.token, vrtKey: session.vrtKey
       });
       session.token = result.token;
-      return sendJson(res, 200, { data: result.payload.data || {} }, { 'Set-Cookie': sessionCookie(session) });
+      const data = result.payload.data || {};
+      const soc = isPuertoMontt(sn) ? await batterySocSnapshot().then((v) => v.telemetry).catch(() => ({})) : null;
+      return sendJson(res, 200, { data: soc ? { ...presentSocRow(data, soc.batterySoc ?? null), ...soc } : data }, { 'Set-Cookie': sessionCookie(session) });
     }
 
     return sendJson(res, 404, { error: `Ruta no encontrada: ${route}` });

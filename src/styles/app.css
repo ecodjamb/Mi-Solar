@@ -1131,3 +1131,23 @@
   .monitor-mode.is-wide-silk .monitor-toolbar-minimal .monitor-actions svg,
   .monitor-mode.is-echo-show-11 .monitor-toolbar-minimal .monitor-actions svg{width:25px;height:25px}
 }
+.soc-panel { margin-block: 1rem; padding: 1rem; }
+.soc-panel dl, .soc-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .85rem; }
+.soc-panel dt { font-size: .85rem; color: #a9bdc3; }
+.soc-panel dd { margin: .2rem 0 0; font-weight: 650; }
+.soc-panel details { margin-block: .85rem; }
+.soc-panel summary { cursor: pointer; padding-block: .5rem; }
+.soc-inputs label { display: grid; gap: .2rem; }
+.soc-inputs input { width: 100%; }
+.soc-panel pre { overflow: auto; max-height: 20rem; }
+.soc-chart { height: 16rem; }
+.soc-tone-red, .simple-battery.soc-tone-red strong, .simple-battery.soc-tone-red b { color: #ff727d !important; }
+.simple-battery.soc-tone-red .soc-battery-fill { fill: #ff4758; }
+.simple-battery.soc-tone-dark-red strong, .simple-battery.soc-tone-dark-red b { color: #ff5266 !important; }
+.simple-battery.soc-tone-dark-red .soc-battery-fill { fill: #ed2544; }
+.simple-battery.soc-tone-green strong { color: #44d995; }
+.simple-battery.soc-tone-yellow strong { color: #f2cb48; }
+.simple-battery.soc-tone-orange strong { color: #fa9e55; }
+.simple-battery.soc-tone-green .soc-battery-fill { fill: #44d995; }
+.simple-battery.soc-tone-yellow .soc-battery-fill { fill: #f2cb48; }
+.simple-battery.soc-tone-orange .soc-battery-fill { fill: #fa9e55; }

@@ -7,6 +7,7 @@ import { WatchPowerProvider } from './providers/watchPowerProvider.js';
 import { ISolarProvider } from './providers/isolarProvider.js';
 import { ProviderError } from './providers/ProviderAdapter.js';
 import { archiveRows, ensureSite, findSiteId, readEnergySamples, readLatestEnergySample, resolveDeviceReference } from './archive.js';
+import { recordBatterySoc } from './batterySocStore.js';
 
 const adapters = { isolar: new ISolarProvider(), watchpower: new WatchPowerProvider() };
 const PROVIDERS = new Set(Object.keys(adapters));
@@ -509,6 +510,9 @@ async function persistTelemetry({ site, account, providerDevice, payload, summar
     raw_payload_id: rawPayloadId || '',
     normalizer_version: NORMALIZER_VERSION,
     idempotency_key: idempotencyKey
+  });
+  await recordBatterySoc(site, canonical, account.provider).catch((error) => {
+    console.error('No se pudo respaldar SOC Mi Solar', { siteId: site.id, status: error.status || 500 });
   });
   return { canonical, inserted: Boolean(result?.inserted), rejected: false, rawPayloadId, archiveStored };
 }
