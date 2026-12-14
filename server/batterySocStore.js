@@ -1,5 +1,5 @@
 import { rest } from './archive.js';
-import { DEFAULT_SOC, nextSoc, SOC_VERSION, socTelemetry, upgradeSocSettings, validateSocConfig } from './batterySoc.js';
+import { DEFAULT_SOC, energyComparisonTelemetry, nextSoc, SOC_VERSION, socTelemetry, upgradeSocSettings, validateSocConfig } from './batterySoc.js';
 
 export const PUERTO_MONTT_SITE = 3;
 const TABLE = 'puerto_montt_soc';
@@ -38,10 +38,13 @@ export async function recordBatterySoc(site, canonical, source) {
   });
 }
 
-export async function batterySocSnapshot(includeDiagnostic = false) {
+export async function batterySocSnapshot(includeDiagnostic = false, includeComparison = includeDiagnostic) {
   const row = await latest();
   return { settings: row?.settings ?? DEFAULT_SOC,
-    telemetry: { ...socTelemetry(row?.state, row?.settings), ...(includeDiagnostic ? diagnostic(row) : {}) } };
+    telemetry: { ...socTelemetry(row?.state, row?.settings),
+      ...(includeComparison ? energyComparisonTelemetry(row?.state, row?.settings) : {}),
+      ...(includeDiagnostic ? diagnostic(row) : {}) },
+    ...(includeComparison ? { energyCycles: row?.state?.energyComparison?.completed ?? [] } : {}) };
 }
 
 export async function configureBatterySoc(input, actor) {
@@ -75,9 +78,13 @@ export async function batterySocHistory() {
   ]);
   return {
     ...snapshot,
-    points: (rows || []).reverse().map((row) => ({ at: row.sampled_at,
-      ...socTelemetry(row.state, upgradeSocSettings(row.settings,row.algorithm_version), Date.parse(row.sampled_at), { historical: true }),
-      ...diagnostic(row), batteryCalibrationEvent: row.state?.calibrationEvent ?? null })),
+    points: (rows || []).reverse().map((row) => {
+      const settings = upgradeSocSettings(row.settings,row.algorithm_version);
+      const sampledAt = Date.parse(row.sampled_at);
+      return { at: row.sampled_at, ...socTelemetry(row.state, settings, sampledAt, { historical: true }),
+        ...energyComparisonTelemetry(row.state, settings, sampledAt),
+        ...diagnostic(row), batteryCalibrationEvent: row.state?.calibrationEvent ?? null };
+    }),
     events: (events || []).map(({ recorded_at: at, kind, state, settings }) => ({ at, kind: state?.calibrationEvent ? 'manual' : kind, method: state?.method, soc: state?.soc, settings: kind === 'settings' ? settings : undefined })),
     statistics: {
       daily: summarize(days, 10),

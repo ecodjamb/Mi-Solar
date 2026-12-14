@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { DEFAULT_SOC, nextSoc, socLevel, socTelemetry, upgradeSocSettings, validateSocConfig, voltageSoc } from '../server/batterySoc.js';
+import { DEFAULT_SOC, energyComparisonTelemetry, nextSoc, socLevel, socTelemetry, upgradeSocSettings, validateSocConfig, voltageSoc } from '../server/batterySoc.js';
 import { batterySocSnapshot, configureBatterySoc, presentBatteryCanonical, presentSocRow, recordBatterySoc } from '../server/batterySocStore.js';
 import { canonicalToLegacy, normalizeISolar } from '../server/canonicalTelemetry.js';
 import { sanitizeMonitorRealtime } from '../server/publicMonitor.js';
@@ -20,6 +20,8 @@ assert.equal(voltageSoc(19),0);
 assert.deepEqual([0,10,20,40,70,90,100].map(socLevel), ['critical','very-low','low','medium','high','very-high','very-high']);
 assert.throws(() => validateSocConfig({ effectiveAh: null }), /parámetros/);
 assert.throws(() => validateSocConfig({ series: 3 }), /parámetros/);
+assert.throws(() => validateSocConfig({ energyChargeEfficiency: 1.01 }), /parámetros/);
+assert.equal(upgradeSocSettings({floatToleranceV:.15},'3.0.0').floatToleranceV,.15,'No resetear una tolerancia personalizada al activar la comparación');
 
 const initial = step(null,0,26.1,45);
 assert.equal(initial.soc, null);
@@ -120,6 +122,41 @@ assert.equal(resync.cycleOutWh,0);
 assert.ok(resync.accounting.outWh>0,'La resincronización no borra el registro permanente');
 assert.deepEqual(withLoad(resync,50,25,-20,400).accounting,resync.accounting,'Los huecos no se extrapolan');
 
+const energyStep = (before,min,v,amps,w,settings=DEFAULT_SOC) =>
+  nextSoc(before,sample(min,v,amps,null,w == null ? {} : {power:w}),'isolar',settings,start+min*60_000);
+const oldFloat = { ...step(null,0,27.4,0), energyComparison: undefined };
+const firstFloat = energyStep(oldFloat,5,27.4,0,0);
+const e = (state,settings=DEFAULT_SOC,now=state.time) => energyComparisonTelemetry(state,settings,now);
+assert.equal(e(initial).batteryEnergyStatus,'awaiting-float');
+assert.equal(firstFloat.synchronizationCount,oldFloat.synchronizationCount,'Activar la comparación no reinicia el SOC en Ah');
+almost(e(firstFloat).batteryEnergyRemainingWh,11520);
+almost(e(firstFloat).batteryEnergyAvailableWh,9216);
+const firstDrain = energyStep(firstFloat,10,25,-16,400);
+almost(e(firstDrain).batteryEnergyRemainingWh,11520-400*5/120);
+almost(firstDrain.soc,100-16*5/120/450*100);
+assert.notEqual(e(firstDrain).batteryEnergyDifferencePp,0,'Con denominadores distintos, ambos métodos pueden diferir');
+const turn = energyStep(firstDrain,15,25,8,-200);
+almost(e(turn).batteryEnergyRemainingWh,e(firstDrain).batteryEnergyRemainingWh-400*400/600*5/120+200*200/600*5/120*.95);
+const partial = energyStep(JSON.parse(JSON.stringify(turn)),20,25,8,-200);
+almost(e(partial).batteryEnergyRemainingWh,e(turn).batteryEnergyRemainingWh+200*5/60*.95);
+const capped = energyStep(firstFloat,10,25,8,-200);
+const reverse = energyStep(capped,15,25,-16,400);
+almost(e(reverse).batteryEnergyRemainingWh,11520-400*400/600*5/120,'Cargar a banco lleno no compensa una descarga que ocurre después');
+const estimated = energyStep(firstDrain,15,25,-16,null);
+assert.equal(e(estimated).batteryEnergyEstimatedPowerMinutes,5);
+const energyGap = energyStep(partial,40,25,-16,400);
+almost(e(energyGap).batteryEnergyRemainingWh,e(partial).batteryEnergyRemainingWh);
+assert.equal(e(energyGap).batteryEnergyStatus,'incomplete');
+assert.equal(e(energyGap).batteryEnergyMissingMinutes,20);
+assert.equal(e(energyGap,DEFAULT_SOC,energyGap.time+20*60_000).batteryEnergyStatus,'stale');
+const cycleClosed = energyStep(energyGap,45,27.4,1,-27.4);
+assert.equal(e(cycleClosed).batteryEnergyRemainingWh,11520);
+assert.equal(e(cycleClosed).batteryEnergyCompletedCount,1);
+assert.equal(cycleClosed.energyComparison.completed[0].missingMinutes,20);
+const adjusted = {...DEFAULT_SOC,energyChargeEfficiency:.9};
+assert.equal(e(partial,adjusted).batteryEnergySoc,null,'Cambiar el factor no reescribe el saldo anterior');
+assert.equal(energyStep(partial,25,25,8,-200,adjusted).soc,energyStep(partial,25,25,8,-200).soc);
+
 // Simulate two server instances reading the same persisted revision and racing
 // to append the same sample. The database primary key arbitrates the insert.
 const env = { ...process.env };
@@ -139,6 +176,10 @@ try {
   await Promise.all([recordBatterySoc(site,raw,'isolar'),recordBatterySoc(site,raw,'watchpower')]);
   assert.equal(ledger.length,1);
   assert.equal((await batterySocSnapshot()).telemetry.batterySoc,100);
+  const comparison = await batterySocSnapshot(false,true);
+  assert.equal(comparison.telemetry.batteryEnergySoc,100);
+  assert.equal(comparison.telemetry.batteryEnergyAvailableWh,9216);
+  assert.equal(Object.hasOwn((await batterySocSnapshot()).telemetry,'batteryEnergySoc'),false,'Las rutas que no solicitan la comparación quedan intactas');
   await assert.rejects(() => configureBatterySoc({action:'manual',soc:22},'test'), /flotación/);
   await assert.rejects(() => configureBatterySoc({action:'rest'},'test'), /flotación/);
   const canonical = await presentBatteryCanonical(site.id,raw);

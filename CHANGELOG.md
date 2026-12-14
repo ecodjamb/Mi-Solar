@@ -1,3 +1,7 @@
+# Mi Solar v8.81.7
+
+- Puerto Montt compara el SOC por Ah con una estimación por Wh, con recargas parciales, reserva y cobertura visibles. No cambia el porcentaje principal.
+
 # Mi Solar v8.81.6
 
 - Puerto Montt fija el 100 % en flotación con 0–1 A de entrada; integra amperios-hora sin corregir el SOC con voltaje y conserva un registro permanente de consumo y energía de batería.

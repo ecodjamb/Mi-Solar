@@ -1,11 +1,11 @@
-export const SOC_VERSION = '3.0.0';
+export const SOC_VERSION = '3.1.0';
 const legacyCurve = [[0,23],[5,23.8],[10,24.7],[15,25.15],[20,25.6],[30,25.85],[40,26],[50,26.1],[60,26.2],[70,26.35],[80,26.5],[90,26.7],[95,26.9],[100,27.2]];
 export const DEFAULT_SOC = Object.freeze({
   batteries: 6, series: 2, parallel: 3, individualAh: 150,
   nominalAh: 450, effectiveAh: 450, nominalV: 25.6, nominalWh: 11520,
   floatV: 27.4, absorptionV: 28.8, fullV: 28.6, taperA: 9, fullMinutes: 30,
   floatToleranceV: .05, resistanceOhm: .005, compensatedCorrection: false,
-  restA: 4.5, restMinutes: 60, averageMinutes: 5, efficiency: .99,
+  restA: 4.5, restMinutes: 60, averageMinutes: 5, efficiency: .99, energyChargeEfficiency: .95,
   low: 25, reserve: 20, critical: 10, maxGapMinutes: 16,
   curve: [[0,20],[5,23],[10,24.1],[15,24.9],[20,25.65],[30,25.85],[40,26],[50,26.1],[60,26.2],[70,26.35],[80,26.55],[90,26.7],[95,26.8],[100,27.2]]
 });
@@ -15,7 +15,7 @@ export const SOC_LIMITS = {
   nominalAh: [1,50000], effectiveAh: [1,50000], nominalV: [20,32], nominalWh: [20,1600000],
   floatV: [20,32], absorptionV: [20,32], fullV: [20,32], taperA: [.1,100],
   fullMinutes: [1,120], floatToleranceV: [.02,.4], resistanceOhm: [.0001,.03], restA: [.01,20], restMinutes: [5,720], averageMinutes: [1,60],
-  efficiency: [.5,1], low: [0,100], reserve: [0,100], critical: [0,100], maxGapMinutes: [1,60]
+  efficiency: [.5,1], energyChargeEfficiency: [.5,1], low: [0,100], reserve: [0,100], critical: [0,100], maxGapMinutes: [1,60]
 };
 
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -25,7 +25,7 @@ const dayKey = (time) => new Date(time).toLocaleDateString('en-CA', { timeZone: 
 
 export function upgradeSocSettings(settings, version) {
   const upgraded = { ...DEFAULT_SOC, ...settings };
-  if (version !== SOC_VERSION) {
+  if (!version || /^(?:1\.|2\.0(?:\.|$))/.test(version)) {
     if (JSON.stringify(upgraded.curve) === JSON.stringify(legacyCurve)) upgraded.curve = DEFAULT_SOC.curve;
     if (upgraded.fullMinutes === 15) upgraded.fullMinutes = 30;
     if (upgraded.floatToleranceV === .15) upgraded.floatToleranceV = DEFAULT_SOC.floatToleranceV;
@@ -129,6 +129,37 @@ function accountEnergy(previous, point, continuous, elapsed, ahIn, ahOut, energy
   };
 }
 
+function compareEnergy(previous, point, config, cycle, elapsed, meteredEnergy, energyIn, energyOut, ahSocBeforeSync) {
+  const capacityWh = config.nominalWh;
+  const efficiency = config.energyChargeEfficiency;
+  const old = previous?.energyComparison;
+  const tracking = old?.cycle?.capacityWh === capacityWh && old.cycle.efficiency === efficiency;
+  let sample = tracking ? old.cycle : null;
+  let completed = old?.completed ?? [];
+  let completedCount = old?.completedCount ?? 0;
+  if (sample) {
+    const chargedWh = energyIn * efficiency;
+    // Respect the order of charge and discharge when power reverses in an interval.
+    const remainingWh = previous.power > 0
+      ? clamp(Math.min(capacityWh, sample.remainingWh + chargedWh)-energyOut, 0, capacityWh)
+      : clamp(Math.max(0, sample.remainingWh-energyOut)+chargedWh, 0, capacityWh);
+    sample = { ...sample, remainingWh, enteredWh: sample.enteredWh+energyIn, deliveredWh: sample.deliveredWh+energyOut,
+      observedMinutes: sample.observedMinutes+(meteredEnergy ? elapsed : 0),
+      missingMinutes: sample.missingMinutes+(meteredEnergy ? 0 : elapsed),
+      estimatedPowerMinutes: sample.estimatedPowerMinutes+(meteredEnergy && (previous.powerEstimated || point.powerEstimated) ? elapsed : 0) };
+  }
+  const inFloat = cycle.phase === 'synchronized' || cycle.phase === 'float-confirmed';
+  if (inFloat && (!sample || cycle.synchronized)) {
+    if (sample?.deliveredWh > 0) {
+      completed = [{ ...sample, endedAt: point.time, ahSocBeforeSync }, ...completed].slice(0, 8);
+      completedCount++;
+    }
+    sample = { startedAt: point.time, capacityWh, efficiency, remainingWh: capacityWh, enteredWh: 0, deliveredWh: 0,
+      observedMinutes: 0, missingMinutes: 0, estimatedPowerMinutes: 0 };
+  }
+  return { cycle: sample, completed, completedCount };
+}
+
 function resistanceEstimate(previous, point) {
   const history = previous?.resistanceSamples || [];
   const seconds = (point.time - (previous?.time ?? point.time))/1000;
@@ -194,7 +225,8 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
     voltage < config.floatV-config.floatToleranceV && !['bulk','absorption','float','finishing'].includes(stage);
   const restSince = resting ? (continuous ? previous.restSince ?? time : time) : null;
   const restMinutes = restSince == null ? 0 : (time-restSince)/minute;
-  const point = { time, current, currentSource, voltage, power, stage, source, resting: restMinutes >= config.restMinutes,
+  const powerEstimated = power != null && (reportedPower !== power || canonical.quality?.derived?.includes('battery.power=voltage×current') === true);
+  const point = { time, current, currentSource, voltage, power, powerEstimated, stage, source, resting: restMinutes >= config.restMinutes,
     pv: canonical.pv?.total_power ?? null, load: canonical.load?.active_power ?? null,
     grid: canonical.grid?.active ?? null, gridW: canonical.grid?.power ?? null };
   const cycle = floatCycle(previous, point, continuous, config);
@@ -214,6 +246,7 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
   if (soc != null && integrate) {
     soc = clamp(soc+(ahIn*config.efficiency-ahOut)/config.effectiveAh*100, 0, 100);
   }
+  const energyComparison = compareEnergy(previous, point, config, cycle, elapsed, meteredEnergy, energyIn, energyOut, soc);
   let synchronization = previous?.synchronization ?? null;
   if (cycle.synchronized) {
     soc = 100;
@@ -225,7 +258,7 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
     unobserved = false;
   }
   return { ...point, soc, average, estimated, compensatedV, compensatedSoc, resistance, resistanceSamples,
-    samples, restSince, restMinutes, cycle, accounting, synchronization, synchronizationCount: (previous?.synchronizationCount || 0)+Number(cycle.synchronized),
+    samples, restSince, restMinutes, cycle, accounting, energyComparison, synchronization, synchronizationCount: (previous?.synchronizationCount || 0)+Number(cycle.synchronized),
     calibration, restCorrection, calibrationEvent, unobserved, source, method, inverterSoc: finite(b.soc) && b.soc >= 0 && b.soc <= 100 ? b.soc : null,
     confidence: soc == null ? 'insufficient' : method === 'full' ? 'high'
       : !continuous || currentSource !== 'measured' || unobserved ? 'low' : 'medium',
@@ -317,5 +350,30 @@ export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now(), { hi
     batteryTodayDischargeWh: state?.time != null && dayKey(state.time) === dayKey(now) ? state.todayOutWh : null,
     batteryChargeAh: state?.ahIn ?? null, batteryDischargeAh: state?.ahOut ?? null,
     batteryRestMinutes: state?.restMinutes ?? null, batterySocVersion: SOC_VERSION
+  };
+}
+
+export function energyComparisonTelemetry(state, config = DEFAULT_SOC, now = Date.now()) {
+  const comparison = state?.energyComparison;
+  const cycle = comparison?.cycle;
+  const active = cycle?.capacityWh === config.nominalWh && cycle.efficiency === config.energyChargeEfficiency ? cycle : null;
+  const percent = active ? 100*active.remainingWh/active.capacityWh : null;
+  const stale = state?.time == null || now-state.time > config.maxGapMinutes*minute;
+  const ahSoc = hasFloatReference(state, config) ? state?.soc ?? null : null;
+  return {
+    batteryEnergySoc: percent,
+    batteryEnergyDifferencePp: percent == null || ahSoc == null ? null : percent-ahSoc,
+    batteryEnergyRemainingWh: active?.remainingWh ?? null,
+    batteryEnergyAvailableWh: active ? Math.max(0,active.remainingWh-active.capacityWh*config.reserve/100) : null,
+    batteryEnergyReferenceWh: config.nominalWh,
+    batteryEnergyChargeEfficiency: config.energyChargeEfficiency,
+    batteryEnergySince: active ? new Date(active.startedAt).toISOString() : null,
+    batteryEnergyEnteredWh: active?.enteredWh ?? null,
+    batteryEnergyDeliveredWh: active?.deliveredWh ?? null,
+    batteryEnergyObservedMinutes: active?.observedMinutes ?? null,
+    batteryEnergyMissingMinutes: active?.missingMinutes ?? null,
+    batteryEnergyEstimatedPowerMinutes: active?.estimatedPowerMinutes ?? null,
+    batteryEnergyStatus: !active ? 'awaiting-float' : stale ? 'stale' : active.missingMinutes > 0 ? 'incomplete' : 'tracking',
+    batteryEnergyCompletedCount: comparison?.completedCount ?? 0
   };
 }

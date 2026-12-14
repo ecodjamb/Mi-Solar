@@ -44,6 +44,21 @@ controles de ambos sitios. El cálculo no consulta los proveedores ni envía ór
 
 ## API y pantallas
 
+Desde v8.81.7, **Batería → Comparación por energía** guarda en paralelo un saldo por Wh.
+No se usa para el porcentaje principal ni para notificaciones o automatizaciones.
+Comienza en una muestra nueva de flotación válida con 0–1 A de entrada. La base inicial
+es la capacidad nominal de 11.520 Wh, no una capacidad medida. La energía disponible
+se calcula por separado restando la reserva configurada (20 % inicialmente).
+
+Entre muestras se integra la potencia DC en cada dirección con el tiempo real.
+Se descuenta la descarga y se acredita la recarga con un factor inicial provisional
+de 0,95, independiente del 0,99 que se aplica a los Ah. No se contabiliza el consumo
+AC de la casa una segunda vez. Los huecos conservan el último saldo con un aviso y
+los tramos con potencia derivada se identifican. Si cambia la capacidad de referencia
+o el factor de Wh, la comparación espera una nueva flotación para iniciar la serie
+con esos parámetros. El histórico conserva hasta ocho cierres recientes de flotación
+a flotación para comparar ambos métodos antes de considerar un cambio del principal.
+
 - El contrato de telemetría mantiene `batteryCapacity` y el SOC canónico como
   compatibilidad. En Puerto Montt ambos devuelven SOC Mi Solar o `null` si aún no hay
   estimación. Los detalles agregan `batterySocCalculated`, `batterySocVoltage`, el
