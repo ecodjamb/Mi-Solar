@@ -7,7 +7,13 @@ const waterUi = readFileSync(new URL('../src/components/WaterCostsPage.tsx', imp
 const waterApi = readFileSync(new URL('../api/index.js', import.meta.url), 'utf8');
 assert.doesNotMatch(waterUi, /Confirmar cierre|Nuevo contador|water-bills\/extract|water-meter\/extract/);
 assert.match(waterUi, /Editar lectura/);
-assert.match(waterUi, /Eliminar lectura/);
+assert.match(waterUi, /Borrar lectura/);
+assert.equal((waterUi.match(/\{readingActions\(reading\)\}/g) || []).length, 2, 'Usar las mismas acciones en lecturas vigentes y archivadas.');
+const waterStyles = readFileSync(new URL('../src/styles/water-v824.css', import.meta.url), 'utf8');
+assert.match(waterStyles, /article > \.water-reading-content\s*\{[^}]*grid-row:\s*1/);
+assert.match(waterStyles, /article > \.water-reading-actions\s*\{[^}]*grid-column:\s*1 \/ -1;[^}]*grid-row:\s*2/);
+assert.match(waterStyles, /\.water-reading-actions\s*\{[^}]*flex-wrap:\s*wrap/);
+assert.match(waterStyles, /\.water-reading-actions > button,[^{]*\{[^}]*min-height:\s*44px/);
 assert.match(waterUi, /Eliminar cuenta/);
 assert.doesNotMatch(waterApi, /water-periods\\\/close|closeWaterPeriod/);
 assert.doesNotMatch(waterUi, /Proyección por historial/, 'Aguas no debe mostrar una proyección histórica duplicada.');

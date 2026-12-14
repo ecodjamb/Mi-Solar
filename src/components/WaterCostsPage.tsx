@@ -856,9 +856,10 @@ export default function WaterCostsPage({
   }
 
   function readingActions(reading: WaterReading) {
-    return <div className="water-bill-actions">
-      <button type="button" onClick={() => openReadingEditor(reading)}><Pencil /> Editar lectura</button>
-      <button type="button" className="danger" onClick={() => void deleteRecord("reading", reading.id)}><Trash2 /> Eliminar lectura</button>
+    const date = dateTimeLabel(reading.readingAt);
+    return <div className="water-reading-actions" role="group" aria-label={`Acciones de la lectura del ${date}`}>
+      <button type="button" aria-label="Editar lectura" onClick={() => openReadingEditor(reading)}><Pencil aria-hidden="true" /> Editar</button>
+      <button type="button" className="water-reading-action-delete" aria-label="Borrar lectura" onClick={() => void deleteRecord("reading", reading.id)}><Trash2 aria-hidden="true" /> Borrar</button>
     </div>;
   }
 
@@ -1411,7 +1412,7 @@ export default function WaterCostsPage({
                           <Gauge />
                         </span>
                       )}
-                      <div>
+                      <div className="water-reading-content">
                         <b>{m3(reading.readingM3, 3)}</b>
                         <small>
                           {dateTimeLabel(reading.readingAt)} ·{" "}
@@ -2247,13 +2248,15 @@ export default function WaterCostsPage({
                     <h4>Lecturas conservadas en este período</h4>
                     <div>
                       {bill.readings.map((reading) => (
-                        <span key={reading.id}>
-                          <time>{dateTimeLabel(reading.readingAt)}</time>
-                          <b>{m3(reading.readingM3, 3)}</b>
+                        <article className="water-archived-reading" key={reading.id}>
+                          <header>
+                            <time>{dateTimeLabel(reading.readingAt)}</time>
+                            <b>{m3(reading.readingM3, 3)}</b>
+                          </header>
                           <small>{reading.notes || (reading.hasPhoto ? "Con fotografía" : "Ingreso manual")}</small>
-                          {reading.hasPhoto && <button type="button" onClick={() => setViewDocument({ kind: "reading", id: reading.id, title: "Foto de lectura", mimeType: "image/jpeg" })}>Ver foto</button>}
+                          {reading.hasPhoto && <button className="water-reading-photo-link" type="button" onClick={() => setViewDocument({ kind: "reading", id: reading.id, title: "Foto de lectura", mimeType: "image/jpeg" })}><Camera aria-hidden="true" /> Ver foto</button>}
                           {readingActions(reading)}
-                        </span>
+                        </article>
                       ))}
                     </div>
                   </section>

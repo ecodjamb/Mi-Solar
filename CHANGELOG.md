@@ -1,3 +1,7 @@
+# Mi Solar v8.81.4
+
+- Aguas separa las acciones de editar y borrar del contenido de cada lectura, con botones táctiles que se adaptan al ancho disponible.
+
 # Mi Solar v8.81.3
 
 - Inicio, Monitor y Detalles destacan la energía utilizable por encima de la reserva, separada de la energía total restante.
