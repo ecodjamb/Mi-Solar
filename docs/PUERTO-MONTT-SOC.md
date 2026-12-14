@@ -12,26 +12,31 @@ controles de ambos sitios. El cálculo no consulta los proveedores ni envía ór
 - Se integra la corriente DC con intervalos reales, sin repetir un minuto ya
   contabilizado. Se descartan muestras fuera de orden, sin fecha fiable o
   demasiado antiguas. Se omiten intervalos superiores al máximo configurado.
-- Antes de la primera sincronización, el reposo confirmado permite una corrección
-  gradual por voltaje. Después se conserva el balance del banco en vez de sustituirlo
-  por la curva. Si falta corriente y potencia DC se conserva el último saldo calibrado.
+- Sin una flotación válida no se inventa un saldo: el SOC actual queda pendiente.
+  Se preservan las referencias históricas que sí califican. La curva, el voltaje
+  compensado y la lectura Voltronic se conservan como diagnóstico, sin ajustar el SOC.
 - La primera muestra nueva y válida dentro de 27,4 ±0,05 V con corriente DC
-  **de entrada de 0 a 0,5 A** sincroniza el SOC a 100 %. No se exige historial de
+  **de entrada medida de 0 a 1 A, inclusive**, sincroniza el SOC a 100 %. No se exige historial de
   absorción ni esperar 30 minutos. La sincronización no se repite mientras continúe
-  la flotación; una descarga fuera de la banda o 2 Ah de descarga acumulada la rearma.
+  la flotación; la siguiente descarga registrada la rearma para un nuevo ciclo.
 - Desde el 100 % se descuentan Ah de descarga y se suman Ah de carga con eficiencia
-  del 99 %. El registro en kWh integra la potencia DC del banco. Ya incluye lo que
-  la batería entrega para alimentar la casa y el inversor; restar además el consumo
-  AC duplicaría energía y podría contar energía proveniente de la red o de los paneles.
+  del 99 %. No se redondea la corriente antes de integrar. Si falta el amperaje pero
+  existe potencia DC de la batería, los Ah se estiman con el voltaje **nominal fijo** del
+  banco, no con el voltaje instantáneo. Sin ambos, el último saldo calibrado se conserva.
+  La corriente estimada de esta forma no inicia una calibración.
+- El registro permanente suma la potencia DC del banco y el consumo AC de la casa
+  por separado. Cuando solo la batería alimenta al sistema y ambas mediciones son
+  compatibles, se registra el aporte AC a la casa y se estima el consumo y pérdidas
+  del inversor por diferencia. Con fuentes mezcladas, la descarga se conserva
+  íntegra y queda sin desglose. Ninguna de estas partidas se vuelve a restar del SOC.
 - El voltaje se compensa con una resistencia experimental de 5 mΩ. El estimador
   aprende únicamente de escalones simultáneos de tensión y corriente de hasta
   10 segundos, con generación y carga AC estables. Con la frecuencia normal de
-  varios minutos se conserva la resistencia configurada. La corrección por
-  compensación está desactivada por defecto y, aun habilitada, exige medición
-  de alta confianza y reposo.
+  varios minutos se conserva la resistencia configurada. El voltaje compensado es
+  exclusivamente diagnóstico.
 - Los porcentajes se clasifican con intervalos sin superposición. `batterySocWarning`
-  se activa debajo del 30 % del SOC estimado o de la equivalencia en la curva de
-  voltaje. `batterySocColor` expresa el color. Las alertas baja y crítica configurables
+  se activa solo debajo del 30 % del SOC calculado. `batterySocColor` expresa el
+  color. Las alertas baja y crítica configurables
   son indicadores informativos dentro de la API.
 - El historial visible comienza con el despliegue. Las series anteriores pueden
   tener SOC vacío aunque conserven sus datos de energía. No hay reconstrucción
@@ -47,8 +52,11 @@ controles de ambos sitios. El cálculo no consulta los proveedores ni envía ór
   `/history` agrega la serie reciente y promedios por día, mes y año, calculados
   con muestras registradas dentro de los últimos 366 días, y el historial de
   cambios. Ambas requieren permiso de lectura solar. `PATCH /settings` usa el
-  permiso existente de gestión de credenciales para guardar/restaurar parámetros
-  o calibrar. La ruta no escribe parámetros físicos.
+  permiso existente de gestión de credenciales para guardar/restaurar parámetros.
+  El SOC no se recalibra manualmente ni por reposo. La ruta no escribe parámetros físicos.
+- `batteryAccountingSince` y los campos `batteryTotal*Wh` / `batteryTotal*Ah`
+  incluyen el registro acumulado en el detalle autenticado y no amplían la API pública.
+  No se reinician al sincronizar ni rellenan huecos de medición.
 - El monitor y ESP32 pueden usar `GET /api/public/monitor`: seleccionar la entrada
   con `key === "site:3"` y leer `realtime.batteryCapacity`,
   `realtime.batterySocColor`, `realtime.batteryDataStale` y

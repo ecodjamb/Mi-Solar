@@ -22,10 +22,12 @@ assert.throws(() => validateSocConfig({ effectiveAh: null }), /parámetros/);
 assert.throws(() => validateSocConfig({ series: 3 }), /parámetros/);
 
 const initial = step(null,0,26.1,45);
-assert.equal(initial.soc, 50);
+assert.equal(initial.soc, null);
+assert.equal(initial.method, 'awaiting-float');
 assert.equal(initial.calibration, null);
 assert.equal(initial.inverterSoc, 93);
-const charged = step(JSON.parse(JSON.stringify(initial)),10,27.4,45);
+const midway = { ...initial, soc: 50, synchronization: { evidence:'float-tail', current:0, voltage:27.4, at:new Date(start-60_000).toISOString() } };
+const charged = step(JSON.parse(JSON.stringify(midway)),10,27.4,45);
 almost(charged.ahIn,7.5);
 almost(charged.soc,51.65);
 assert.equal(step(charged,10,27.4,45,null,'watchpower'),null);
@@ -39,17 +41,21 @@ assert.equal(gap.todayInWh,pump.todayInWh);
 assert.equal(socTelemetry(gap,DEFAULT_SOC,gap.time+60*60_000).batteryDataStale,true);
 assert.equal(socTelemetry(gap,DEFAULT_SOC,gap.time+60*60_000).batteryAutonomyMinutes,null);
 const dc = nextSoc(null,sample(0,26,null,null,{power:-260}), 'watchpower', DEFAULT_SOC, start);
-assert.equal(dc.current,10);
+almost(dc.current,260/DEFAULT_SOC.nominalV);
+assert.equal(dc.currentSource,'power-nominal');
+const dcNoVoltage = nextSoc(null,sample(0,null,null,null,{power:-260}), 'watchpower', DEFAULT_SOC, start);
+almost(dcNoVoltage.current, dc.current);
 assert.equal(nextSoc(null, {...sample(0,26,null),load:{active_power:2000}}, 'isolar', DEFAULT_SOC, start).current,null);
 const malformed = normalizeISolar({ currentTime:'bad',batteryVoltage:26 });
 assert.equal(nextSoc(null,malformed,'isolar'),null);
 
 let resting = step(null,0,26.1,0);
 for(let min=5;min<=60;min+=5) resting=step(resting,min,26.2,0);
-assert.equal(resting.method,'rest-voltage');
-assert.ok(resting.soc > 50 && resting.soc < 51);
+assert.equal(resting.method,'awaiting-float');
+assert.equal(resting.soc,null);
+assert.notEqual(resting.estimated,null, 'El voltaje se conserva solo para diagnóstico');
 const legacyState = { ...initial, soc: 94.23, cycle: { locked: true } };
-for (const amp of [0, .2, .5]) {
+for (const amp of [0, .2, .5, .99, 1]) {
   const full = step(legacyState, 5, 27.4, amp);
   assert.equal(full.soc, 100);
   assert.equal(full.method, 'full');
@@ -61,12 +67,13 @@ for (const amp of [0, .2, .5]) {
 }
 assert.equal(step(null, 0, 27.4, 0).soc, 100, 'Una muestra nueva en regla basta, incluso sin historial');
 assert.equal(nextSoc(legacyState,sample(5,27.4,0),'isolar',DEFAULT_SOC,start+40*60_000),null,'Una muestra vieja no reinicia el SOC');
-for (const [volts, amps] of [[27.4,-.1],[27.4,.51],[27.4,4],[27.3,0],[28.7,0],[27.4,null]]) {
-  assert.ok(step(legacyState, 5, volts, amps, 'float').soc < 100);
+for (const [volts, amps] of [[27.4,-.1],[27.4,1.01],[27.4,4],[27.3,0],[28.7,0],[27.4,null]]) {
+  assert.equal(step(legacyState, 5, volts, amps, 'float').soc,null);
 }
+assert.equal(nextSoc(null,sample(0,27.4,null,null,{power:0}),'isolar',DEFAULT_SOC,start).soc,null,'La flotación requiere una lectura de corriente, no un 0 W redondeado');
 const dcOut = nextSoc(legacyState, sample(5, 27.4, 0, null, {power:27.4}), 'isolar',DEFAULT_SOC,start+5*60_000);
-assert.equal(dcOut.current, -1, 'Si los amperes aparecen en cero pero hay descarga DC registrada, no sincronizar');
-assert.ok(dcOut.soc < 100);
+almost(dcOut.current, -27.4/DEFAULT_SOC.nominalV);
+assert.equal(dcOut.soc,null,'Si hay descarga DC, no sincronizar aunque el amperaje aparezca en cero');
 let active = step(legacyState,5,27.4,0);
 for (let min=10;min<=40;min+=5) active = step(active,min,27.4,.2);
 assert.equal(active.synchronizationCount,1);
@@ -86,7 +93,32 @@ active = step(active,60,26.4,-26);
 for (let min=65;min<=130;min+=5) active = step(active,min,26.2,0);
 assert.ok(active.soc>99, 'Tras sincronizar, el reposo no reemplaza el saldo medido por la curva');
 assert.equal(upgradeSocSettings({fullMinutes:15},'1.0.0').fullMinutes,30);
-assert.equal(socTelemetry(step(null,0,25.7,0),DEFAULT_SOC,start).batterySocWarning,true);
+const sag = step(midway,5,23,-5);
+assert.ok(sag.estimated<30);
+assert.equal(socTelemetry(sag,DEFAULT_SOC,sag.time).batterySocWarning,false,'La caída de voltaje no activa la alerta del SOC');
+
+const withLoad = (state,min,v,amps,load,pv=0,grid=false) => nextSoc(state, {
+  ...sample(min,v,amps), pv:{total_power:pv}, grid:{active:grid}, load:{active_power:load}
+},'isolar',DEFAULT_SOC,start+min*60_000);
+let counted = withLoad(null,0,27.4,.95,20,100);
+counted = withLoad(counted,5,25,-20,400);
+const alone = withLoad(JSON.parse(JSON.stringify(counted)),10,25,-20,400);
+almost(alone.accounting.inverterWh, 100*5/60);
+almost(alone.accounting.batteryHouseWh, 400*5/60);
+almost(alone.accounting.houseWh, (20+400)*5/120+400*5/60);
+almost(alone.accounting.outWh, alone.accounting.batteryHouseWh+alone.accounting.inverterWh+alone.accounting.unallocatedWh);
+const mixed = withLoad(alone,15,25,-20,900,450,true);
+almost(mixed.accounting.inverterWh,alone.accounting.inverterWh);
+almost(mixed.accounting.unallocatedWh,alone.accounting.unallocatedWh+500*5/60);
+almost(mixed.soc,alone.soc-20*5/60/450*100);
+const noVoltage = withLoad(mixed,20,null,-20,900,450,true);
+almost(noVoltage.soc,mixed.soc-20*5/60/450*100);
+almost(noVoltage.accounting.outWh,mixed.accounting.outWh);
+const resync = withLoad(noVoltage,25,27.4,.8,40,100);
+assert.equal(resync.soc,100);
+assert.equal(resync.cycleOutWh,0);
+assert.ok(resync.accounting.outWh>0,'La resincronización no borra el registro permanente');
+assert.deepEqual(withLoad(resync,50,25,-20,400).accounting,resync.accounting,'Los huecos no se extrapolan');
 
 // Simulate two server instances reading the same persisted revision and racing
 // to append the same sample. The database primary key arbitrates the insert.
@@ -103,24 +135,28 @@ globalThis.fetch = async (_url, opts) => {
 };
 try {
   const site = {id:3,device_sn:'96322507118828'};
-  const raw = { ...sample(0,26.1,45), time:{sampled_at_utc:new Date(Date.now()-600_000).toISOString()} };
+  const raw = { ...sample(0,27.4,.95), time:{sampled_at_utc:new Date(Date.now()-600_000).toISOString()} };
   await Promise.all([recordBatterySoc(site,raw,'isolar'),recordBatterySoc(site,raw,'watchpower')]);
   assert.equal(ledger.length,1);
-  assert.equal((await batterySocSnapshot()).telemetry.batterySoc,50);
-  await assert.rejects(() => configureBatterySoc({action:'manual',soc:22},'test'), /Confirma/);
-  await configureBatterySoc({action:'manual',soc:22,confirm:true},'test');
+  assert.equal((await batterySocSnapshot()).telemetry.batterySoc,100);
+  await assert.rejects(() => configureBatterySoc({action:'manual',soc:22},'test'), /flotación/);
+  await assert.rejects(() => configureBatterySoc({action:'rest'},'test'), /flotación/);
   const canonical = await presentBatteryCanonical(site.id,raw);
-  assert.equal(canonicalToLegacy(canonical).batteryCapacity,22);
-  assert.equal(sanitizeMonitorRealtime(canonical).batteryCapacity,22);
-  almost(sanitizeMonitorRealtime(canonical).batteryRemainingWh,2534.4);
-  almost(sanitizeMonitorRealtime(canonical).batteryAvailableWh,230.4);
-  assert.equal(sanitizeMonitorRealtime(canonical).batterySocColor,'red');
+  assert.equal(canonicalToLegacy(canonical).batteryCapacity,100);
+  assert.equal(sanitizeMonitorRealtime(canonical).batteryCapacity,100);
+  almost(sanitizeMonitorRealtime(canonical).batteryRemainingWh,11520);
+  almost(sanitizeMonitorRealtime(canonical).batteryAvailableWh,9216);
+  assert.equal(sanitizeMonitorRealtime(canonical).batterySocColor,'green');
   assert.equal(Object.hasOwn(sanitizeMonitorRealtime(canonical),'batterySocInverter'),false);
   assert.equal(ledger[0].state.inverterSoc,93);
   assert.equal(raw.battery.soc,93);
   assert.equal((await presentBatteryCanonical(2,raw)),raw);
   await recordBatterySoc({id:2,device_sn:'96342509120972'},raw,'isolar');
-  assert.equal(ledger.length,2);
+  assert.equal(ledger.length,1);
+  await configureBatterySoc({action:'settings',settings:{...DEFAULT_SOC, reserve:21}},'test');
+  assert.equal((await batterySocSnapshot()).telemetry.batterySoc,100);
+  await configureBatterySoc({action:'settings',settings:{...DEFAULT_SOC,effectiveAh:420}},'test');
+  assert.equal((await batterySocSnapshot()).telemetry.batterySoc,null);
   assert.equal(presentSocRow({batteryCapacity:93,soc:93},null).batteryCapacity,null);
   assert.equal(Object.hasOwn(presentSocRow({soc:93},null),'soc'),false);
 } finally {

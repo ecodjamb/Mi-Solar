@@ -1,5 +1,5 @@
 import { rest } from './archive.js';
-import { DEFAULT_SOC, nextSoc, SOC_VERSION, socTelemetry, upgradeSocSettings, validateSocConfig, voltageSoc } from './batterySoc.js';
+import { DEFAULT_SOC, nextSoc, SOC_VERSION, socTelemetry, upgradeSocSettings, validateSocConfig } from './batterySoc.js';
 
 export const PUERTO_MONTT_SITE = 3;
 const TABLE = 'puerto_montt_soc';
@@ -45,31 +45,21 @@ export async function batterySocSnapshot(includeDiagnostic = false) {
 }
 
 export async function configureBatterySoc(input, actor) {
-  if (input.action === 'manual' && (typeof input.soc !== 'number' || !(input.soc >= 0 && input.soc <= 100))) {
-    throw Object.assign(new Error('Ingresa un SOC entre 0 y 100 %.'), { status: 400 });
+  if (['manual','rest'].includes(input.action)) {
+    throw Object.assign(new Error('El SOC solo se sincroniza con una lectura válida de flotación.'), { status: 409 });
   }
-  if (!['manual','rest','restore','settings'].includes(input.action)) {
+  if (!['restore','settings'].includes(input.action)) {
     throw Object.assign(new Error('Acción SOC inválida.'), { status: 400 });
   }
-  const kind = ['manual','rest'].includes(input.action) ? 'manual' : 'settings';
-  if (kind === 'manual' && input.confirm !== true) {
-    throw Object.assign(new Error('Confirma la calibración manual.'), { status: 400 });
-  }
-  const row = await append(kind, (state, settings) => {
-    if (kind === 'settings') {
-      const next = input.action === 'restore' ? DEFAULT_SOC : validateSocConfig(input.settings);
-      return { state: state && { ...state, restSince: null, restMinutes: 0,
-        cycle: { locked: state.cycle?.locked === true }, calibrationEvent: null }, settings: next };
-    }
-    if (input.action === 'rest' && (!state || Date.now()-state.time > settings.maxGapMinutes*60_000 ||
-      state.restMinutes < settings.restMinutes || state.average == null)) {
-      throw Object.assign(new Error('La recalibración por voltaje requiere reposo confirmado y datos recientes.'), { status: 409 });
-    }
-    const now = new Date().toISOString();
-    return { state: { ...state, soc: input.action === 'manual' ? input.soc : Math.min(99.4, voltageSoc(state.average, settings.curve)),
-      method: input.action === 'manual' ? 'manual' : 'rest-voltage', confidence: 'medium', unobserved: false, calibrationEvent: null,
-      cycle: { locked: state?.cycle?.locked === true },
-      calibration: now, restCorrection: input.action === 'rest' ? now : state?.restCorrection ?? null }, settings };
+  const row = await append('settings', (state, settings) => {
+    const next = input.action === 'restore' ? DEFAULT_SOC : validateSocConfig(input.settings);
+    if (!state) return { state, settings: next };
+    const newFloat = settings.floatV !== next.floatV || settings.floatToleranceV !== next.floatToleranceV;
+    const changedCapacity = settings.effectiveAh !== next.effectiveAh;
+    return { state: { ...state, restSince: null, restMinutes: 0, calibrationEvent: null,
+      cycle: newFloat || changedCapacity ? null : state.cycle,
+      ...(newFloat || changedCapacity ? { soc: null, synchronization: null, calibration: null, method: 'awaiting-float', confidence: 'insufficient' } : {})
+    }, settings: next };
   }, actor);
   return { settings: row.settings, telemetry: socTelemetry(row.state, row.settings) };
 }
@@ -86,7 +76,7 @@ export async function batterySocHistory() {
   return {
     ...snapshot,
     points: (rows || []).reverse().map((row) => ({ at: row.sampled_at,
-      ...socTelemetry(row.state, upgradeSocSettings(row.settings,row.algorithm_version), Date.parse(row.sampled_at)),
+      ...socTelemetry(row.state, upgradeSocSettings(row.settings,row.algorithm_version), Date.parse(row.sampled_at), { historical: true }),
       ...diagnostic(row), batteryCalibrationEvent: row.state?.calibrationEvent ?? null })),
     events: (events || []).map(({ recorded_at: at, kind, state, settings }) => ({ at, kind: state?.calibrationEvent ? 'manual' : kind, method: state?.method, soc: state?.soc, settings: kind === 'settings' ? settings : undefined })),
     statistics: {

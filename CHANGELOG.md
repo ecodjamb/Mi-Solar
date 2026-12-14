@@ -1,3 +1,7 @@
+# Mi Solar v8.81.6
+
+- Puerto Montt fija el 100 % en flotación con 0–1 A de entrada; integra amperios-hora sin corregir el SOC con voltaje y conserva un registro permanente de consumo y energía de batería.
+
 # Mi Solar v8.81.5
 
 - Puerto Montt sincroniza el SOC al 100 % con flotación y corriente de entrada de 0 a 0,5 A; después conserva el balance DC de la batería.

@@ -1,4 +1,4 @@
-export const SOC_VERSION = '2.1.0';
+export const SOC_VERSION = '3.0.0';
 const legacyCurve = [[0,23],[5,23.8],[10,24.7],[15,25.15],[20,25.6],[30,25.85],[40,26],[50,26.1],[60,26.2],[70,26.35],[80,26.5],[90,26.7],[95,26.9],[100,27.2]];
 export const DEFAULT_SOC = Object.freeze({
   batteries: 6, series: 2, parallel: 3, individualAh: 150,
@@ -71,29 +71,61 @@ export function socLevel(soc) {
     : soc >= 20 ? 'low' : soc >= 10 ? 'very-low' : 'critical';
 }
 
-const FLOAT_TAIL_A = 0.5;
+export const FLOAT_TAIL_A = 1;
 const FLOAT_RULE = 'float-tail';
 
-function floatCycle(previous, point, continuous, ahOut, config) {
+function floatVoltage(voltage, config) {
+  return finite(voltage) && Math.abs(voltage-config.floatV) <= config.floatToleranceV + 1e-9;
+}
+
+export function hasFloatReference(state, config = DEFAULT_SOC) {
+  const reference = state?.synchronization;
+  return Boolean(reference && finite(reference.current) &&
+    reference.current >= 0 && reference.current <= FLOAT_TAIL_A + 1e-9 &&
+    (reference.evidence === FLOAT_RULE || floatVoltage(reference.voltage, config)));
+}
+
+function floatCycle(previous, point, continuous, config) {
   const old = previous?.cycle || {};
-  const valid = finite(point.current) && finite(point.voltage);
-  const inBand = valid && Math.abs(point.voltage-config.floatV) <= config.floatToleranceV + 1e-9;
+  const valid = point.currentSource === 'measured' && finite(point.voltage);
+  const inBand = floatVoltage(point.voltage, config);
   const tail = valid && point.current >= 0 && point.current <= FLOAT_TAIL_A + 1e-9;
-  const alreadyAnchored = old.rule === FLOAT_RULE && old.locked === true;
-  const rearmAh = alreadyAnchored ? (old.rearmAh || 0)+ahOut : 0;
-  // Re-anchor only after actual discharge; one long float is one calibration.
-  const leftFloatDischarging = valid && !inBand && point.current < -.05;
-  const locked = alreadyAnchored && !leftFloatDischarging && rearmAh < 2;
+  // One calibration per uninterrupted float; a registered discharge re-arms it.
+  const locked = old.rule === FLOAT_RULE && old.locked === true && !(point.current < 0);
   const qualifies = inBand && tail;
   const synchronized = qualifies && !locked;
   const since = qualifies ? (continuous && old.rule === FLOAT_RULE ? old.since ?? point.time : point.time) : null;
   const missing = !valid ? ['telemetry'] : [...(!inBand ? ['voltage'] : []), ...(!tail ? ['current'] : [])];
   return {
-    rule: FLOAT_RULE, locked: locked || synchronized, rearmAh: locked ? rearmAh : 0, since,
+    rule: FLOAT_RULE, locked: locked || synchronized, since,
     synchronized, minutes: since == null ? 0 : (point.time-since)/minute,
     phase: synchronized ? 'synchronized' : qualifies ? 'float-confirmed' : !valid ? 'insufficient'
       : point.current < -.05 ? 'discharging' : point.current > .05 ? 'charging' : point.resting ? 'rest' : 'insufficient',
     missing, evidence: qualifies ? FLOAT_RULE : null
+  };
+}
+
+function soleBatterySupply(point) {
+  return point.power <= 0 && finite(point.power) && finite(point.load) && point.load >= 0 &&
+    point.grid === false && finite(point.pv) && Math.abs(point.pv) <= 5 &&
+    -point.power >= point.load;
+}
+
+function accountEnergy(previous, point, continuous, elapsed, ahIn, ahOut, energyIn, energyOut) {
+  const totals = previous?.accounting;
+  const houseAvailable = continuous && [previous.load, point.load].every((load) => finite(load) && load >= 0);
+  const house = houseAvailable ? (previous.load+point.load)*elapsed/120 : null;
+  const attributable = house != null && soleBatterySupply(previous) && soleBatterySupply(point);
+  const batteryHouse = attributable ? Math.min(house, energyOut) : null;
+  const add = (key, amount) => amount == null ? totals?.[key] ?? null : (totals?.[key] ?? 0)+amount;
+  return {
+    since: totals?.since ?? (continuous ? previous.time : point.time),
+    inAh: add('inAh', ahIn), outAh: add('outAh', ahOut),
+    inWh: add('inWh', energyIn), outWh: add('outWh', energyOut),
+    houseWh: add('houseWh', house),
+    batteryHouseWh: add('batteryHouseWh', batteryHouse),
+    inverterWh: add('inverterWh', batteryHouse == null ? null : energyOut-batteryHouse),
+    unallocatedWh: add('unallocatedWh', attributable ? 0 : energyOut)
   };
 }
 
@@ -127,12 +159,21 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
       (previous?.time != null && (time <= previous.time || Math.floor(time / minute) === Math.floor(previous.time / minute) ||
         (source !== previous.source && time-previous.time < minute)))) return null;
   const voltage = finite(b.voltage) && b.voltage >= 18 && b.voltage <= 33 ? b.voltage : null;
-  // Use DC at the bank, never total AC load or PV.
-  const dcCurrent = finite(b.power) && voltage != null ? -b.power / voltage : null;
-  let current = finite(b.current) && (b.current !== 0 || dcCurrent == null) ? -b.current : dcCurrent;
-  if (current != null && Math.abs(current) > 400) current = null;
+  const reportedPower = finite(b.power) ? -b.power : null;
+  const providerEstimatedCurrent = source === 'isolar' && canonical.quality?.derived?.includes('battery.current_when_missing') &&
+    !finite(b.charge_current) && !finite(b.discharge_current);
+  const measured = finite(b.current) && !providerEstimatedCurrent && Math.abs(b.current) <= 400 &&
+    (b.current !== 0 || reportedPower == null || reportedPower === 0);
+  // When the meter omits current, use independent DC power and nominal voltage;
+  // fluctuating terminal voltage must not change the estimated Ah balance.
+  const fallback = reportedPower == null || canonical.quality?.derived?.includes('battery.power=voltage×current')
+    ? null : reportedPower / config.nominalV;
+  const current = measured ? -b.current : finite(fallback) && Math.abs(fallback) <= 400 ? fallback : null;
+  const currentSource = measured ? 'measured' : current == null ? null : 'power-nominal';
   if (voltage == null && current == null) return null;
-  const power = voltage != null && current != null ? voltage * current : null;
+  const power = current == null ? null
+    : reportedPower != null && Math.sign(reportedPower) === Math.sign(current) ? reportedPower
+      : voltage != null ? voltage * current : null;
   const elapsed = previous?.time != null ? (time - previous.time) / minute : 0;
   const continuous = elapsed > 0 && elapsed <= config.maxGapMinutes;
   const integrate = continuous && previous.current != null && current != null;
@@ -140,8 +181,9 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
   const ahOut = integrate ? positiveIntegral(-previous.current, -current, elapsed) : 0;
   const sameDay = previous?.time != null && dayKey(previous.time) === dayKey(time);
   const dailyFraction = continuous && !sameDay ? minutesSinceMidnight(time) / elapsed : 1;
-  const energyIn = integrate && previous.power != null && power != null ? positiveIntegral(previous.power, power, elapsed) : 0;
-  const energyOut = integrate && previous.power != null && power != null ? positiveIntegral(-previous.power, -power, elapsed) : 0;
+  const meteredEnergy = continuous && finite(previous.power) && finite(power);
+  const energyIn = meteredEnergy ? positiveIntegral(previous.power, power, elapsed) : 0;
+  const energyOut = meteredEnergy ? positiveIntegral(-previous.power, -power, elapsed) : 0;
   const samples = (continuous ? previous.samples || [] : []).filter((s) => s.time >= time - 60 * minute);
   samples.push({ time, voltage, power });
   const voltages = samples.filter((s) => s.voltage != null && s.time >= time-config.averageMinutes*minute);
@@ -152,36 +194,25 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
     voltage < config.floatV-config.floatToleranceV && !['bulk','absorption','float','finishing'].includes(stage);
   const restSince = resting ? (continuous ? previous.restSince ?? time : time) : null;
   const restMinutes = restSince == null ? 0 : (time-restSince)/minute;
-  const point = { time, current, voltage, power, stage, source, resting: restMinutes >= config.restMinutes,
+  const point = { time, current, currentSource, voltage, power, stage, source, resting: restMinutes >= config.restMinutes,
     pv: canonical.pv?.total_power ?? null, load: canonical.load?.active_power ?? null,
-    grid: canonical.grid?.active === true, gridW: canonical.grid?.power ?? null };
-  const cycle = floatCycle(previous, point, continuous, ahOut, config);
+    grid: canonical.grid?.active ?? null, gridW: canonical.grid?.power ?? null };
+  const cycle = floatCycle(previous, point, continuous, config);
+  const accounting = accountEnergy(previous, point, continuous, elapsed, integrate ? ahIn : null, integrate ? ahOut : null,
+    meteredEnergy ? energyIn : null, meteredEnergy ? energyOut : null);
   const resistanceSamples = resistanceEstimate(previous, point);
   const resistance = resistanceSummary(resistanceSamples);
   const ohm = resistance.confidence === 'high' ? resistance.estimated : config.resistanceOhm;
   const compensatedV = voltage != null && current != null ? voltage-current*ohm : null;
   const compensatedSoc = voltageSoc(compensatedV, config.curve);
   let calibration = previous?.calibration ?? null;
-  let restCorrection = previous?.restCorrection ?? null;
+  const restCorrection = previous?.restCorrection ?? null;
   let calibrationEvent = null;
   let unobserved = previous?.unobserved === true || (previous?.time != null && !integrate);
-  let soc = previous?.soc ?? (estimated == null ? null : Math.min(99, estimated));
-  let method = previous?.soc == null ? 'voltage-initial' : integrate ? 'coulomb' : 'held';
+  let soc = hasFloatReference(previous, config) ? previous.soc ?? null : null;
+  let method = soc == null ? 'awaiting-float' : integrate ? 'coulomb' : 'held';
   if (soc != null && integrate) {
-    const ceiling = previous?.calibration && previous?.cycle?.locked ? 100 : Math.max(99.4, previous?.soc || 0);
-    soc = clamp(soc+(ahIn*config.efficiency-ahOut)/config.effectiveAh*100, 0, ceiling);
-  }
-  if (!previous?.synchronization && soc != null && estimated != null && (restMinutes >= config.restMinutes || (current == null && !['bulk','absorption','float','finishing'].includes(stage)))) {
-    const compensated = current != null && config.compensatedCorrection && resistance.confidence === 'high' && compensatedSoc != null;
-    const target = compensated ? compensatedSoc : current == null ? voltageSoc(voltage, config.curve) : estimated;
-    const adjustment = (continuous ? elapsed : 0)/(target >= 30 && target <= 80 && current != null ? 60 : 15);
-    if (target != null) soc = clamp(soc + clamp(Math.min(99.4, target)-soc, -adjustment, adjustment), 0, Math.max(99.4,soc));
-    method = current == null ? 'voltage-only' : 'rest-voltage';
-    if (method === 'rest-voltage') {
-      restCorrection = new Date(time).toISOString();
-      if (previous?.method !== method) calibrationEvent = 'rest-voltage';
-      unobserved = false;
-    }
+    soc = clamp(soc+(ahIn*config.efficiency-ahOut)/config.effectiveAh*100, 0, 100);
   }
   let synchronization = previous?.synchronization ?? null;
   if (cycle.synchronized) {
@@ -194,10 +225,10 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
     unobserved = false;
   }
   return { ...point, soc, average, estimated, compensatedV, compensatedSoc, resistance, resistanceSamples,
-    samples, restSince, restMinutes, cycle, synchronization, synchronizationCount: (previous?.synchronizationCount || 0)+Number(cycle.synchronized),
+    samples, restSince, restMinutes, cycle, accounting, synchronization, synchronizationCount: (previous?.synchronizationCount || 0)+Number(cycle.synchronized),
     calibration, restCorrection, calibrationEvent, unobserved, source, method, inverterSoc: finite(b.soc) && b.soc >= 0 && b.soc <= 100 ? b.soc : null,
     confidence: soc == null ? 'insufficient' : method === 'full' ? 'high'
-      : !continuous || current == null || unobserved || (!calibration && !restCorrection) ? 'low' : 'medium',
+      : !continuous || currentSource !== 'measured' || unobserved ? 'low' : 'medium',
     state: current == null ? 'unknown' : resting && restMinutes >= config.restMinutes ? 'rest' : current > .05 ? 'charging' : current < -.05 ? 'discharging' : 'unknown',
     ahIn: cycle.synchronized ? 0 : (previous?.ahIn || 0)+ahIn, ahOut: cycle.synchronized ? 0 : (previous?.ahOut || 0)+ahOut,
     cycleInWh: cycle.synchronized ? 0 : (previous?.cycleInWh || 0)+energyIn,
@@ -218,8 +249,9 @@ function minutesSinceMidnight(time) {
   return hour*60+min+sec/60;
 }
 
-export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now()) {
-  const soc = state?.soc ?? null;
+export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now(), { historical = false } = {}) {
+  const anchored = hasFloatReference(state, config);
+  const soc = anchored || historical ? state?.soc ?? null : null;
   const stale = state?.time == null || now-state.time > config.maxGapMinutes*minute;
   const available = soc == null ? null : Math.max(0, soc-config.reserve)/100*config.effectiveAh*config.nominalV;
   const autonomy = (power) => stale || available == null || !(power < -30) ? null : Math.round(available/-power*60);
@@ -237,8 +269,9 @@ export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now()) {
     }
     return duration >= minutes*minute/2 ? -wh/duration : null;
   };
-  const warning = (soc != null && soc < 30) || (state?.estimated != null && state.estimated < 30);
+  const warning = soc != null && soc < 30;
   const level = socLevel(soc);
+  const totals = state?.accounting;
   return {
     batterySoc: soc, batterySocCalculated: soc, batterySocVoltage: state?.estimated ?? null,
     batterySocCompensated: state?.compensatedSoc ?? null, batteryVoltageCompensated: state?.compensatedV ?? null,
@@ -252,9 +285,17 @@ export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now()) {
     batterySocLastSynchronization: state?.synchronization ?? null,
     batterySocSynchronizationAgeMinutes: state?.synchronization ? Math.max(0,Math.floor((now-Date.parse(state.synchronization.at))/minute)) : null,
     batterySocSynchronizationCount: state?.synchronizationCount ?? 0,
-    batterySocPendingSynchronization: !state?.synchronization,
+    batterySocPendingSynchronization: !anchored,
+    batteryAccountingSince: totals?.since == null ? null : new Date(totals.since).toISOString(),
+    batteryTotalChargeWh: totals?.inWh ?? null, batteryTotalDischargeWh: totals?.outWh ?? null,
+    batteryTotalChargeAh: totals?.inAh ?? null, batteryTotalDischargeAh: totals?.outAh ?? null,
+    batteryTotalHouseWh: totals?.houseWh ?? null,
+    batteryTotalToHouseWh: totals?.batteryHouseWh ?? null,
+    batteryTotalInverterLossWh: totals?.inverterWh ?? null,
+    batteryTotalUnallocatedWh: totals?.unallocatedWh ?? null,
     batteryCycleChargeWh: state?.cycleInWh ?? null, batteryCycleDischargeWh: state?.cycleOutWh ?? null,
-    batterySocMethod: state?.method ?? 'unavailable', batterySocConfidence: stale ? (soc == null ? 'insufficient' : 'low') : state.confidence,
+    batterySocMethod: !historical && !anchored && state ? 'awaiting-float' : state?.method ?? 'unavailable',
+    batterySocConfidence: soc == null ? 'insufficient' : stale ? 'low' : state.confidence,
     batterySocLevel: level, batterySocWarning: warning,
     batterySocColor: level === 'critical' ? 'dark-red' : warning ? 'red'
       : ({ 'very-high': 'green', high: 'green', medium: 'yellow', low: 'orange', 'very-low': 'red' })[level] || null,
@@ -263,9 +304,10 @@ export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now()) {
     batterySocLastUpdate: state?.time == null ? null : new Date(state.time).toISOString(),
     batterySocLastCalibration: state?.calibration ?? null, batterySocRestCorrection: state?.restCorrection ?? null,
     batterySocCalibrationAgeMinutes: state?.calibration ? Math.max(0, Math.floor((now-Date.parse(state.calibration))/minute)) : null,
-    batterySocPendingCalibration: !state?.calibration, batterySocSource: state?.source ?? null,
+    batterySocPendingCalibration: !anchored, batterySocSource: state?.source ?? null,
     batteryVoltage: state?.voltage ?? null, batteryVoltageAverage: state?.average ?? null,
     batteryCurrent: state?.current == null ? null : -state.current, batteryPower: state?.power == null ? null : -state.power,
+    batteryCurrentSource: state?.currentSource ?? null, batteryFloatMaxChargeA: FLOAT_TAIL_A,
     batteryCapacityAh: config.nominalAh, batteryEffectiveCapacityAh: config.effectiveAh, batteryCapacityWh: config.nominalWh,
     batteryRemainingAh: soc == null ? null : soc/100*config.effectiveAh,
     batteryRemainingWh: soc == null ? null : soc/100*config.effectiveAh*config.nominalV,

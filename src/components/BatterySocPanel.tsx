@@ -22,6 +22,7 @@ const labels: Record<string, string> = {
   low: 'Alerta baja (%)', reserve: 'Reserva (%)', critical: 'Alerta crítica (%)', maxGapMinutes: 'Intervalo máximo integrable (min)'
 };
 const methods: Record<string, string> = {
+  'awaiting-float': 'Esperando flotación para fijar la base al 100 %',
   'voltage-initial': 'Estimación inicial por voltaje', 'voltage-only': 'Estimación progresiva por voltaje sin corriente',
   'rest-voltage': 'Corrección por voltaje en reposo', 'coulomb': 'Integración de corriente DC', 'held': 'Último valor conservado',
   'full': 'Carga completa confirmada', 'manual': 'Calibración manual', 'unavailable': 'Sin datos suficientes'
@@ -54,7 +55,6 @@ function options(points: Point[], series: [string, string][], unit: string, divi
 export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: string; canManage: boolean }) {
   const [data, setData] = useState<Payload | null>(null);
   const [draft, setDraft] = useState<Settings | null>(null);
-  const [initial, setInitial] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [chartsOpen, setChartsOpen] = useState(false);
@@ -65,14 +65,12 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     setDraft(next.settings);
   }
   useEffect(() => { void load().catch((e: Error) => setStatus(e.message)); }, [path]);
-  async function save(action: string) {
-    if (busy || (action === 'manual' && !initial.trim())) return;
+  async function save(action: 'settings' | 'restore') {
+    if (busy) return;
     setBusy(true);
     setStatus('');
     try {
-      const confirm = ['manual','rest'].includes(action);
-      if (confirm && !window.confirm(action === 'manual' ? `¿Establecer el SOC en ${initial} %?` : '¿Recalibrar usando el voltaje en reposo?')) return;
-      await api(`${path}/settings`, { method: 'PATCH', body: JSON.stringify({ action, settings: draft, soc: Number(initial), confirm }) });
+      await api(`${path}/settings`, { method: 'PATCH', body: JSON.stringify({ action, settings: draft }) });
       await load();
       setStatus('Cambios guardados.');
     } catch (error) { setStatus(error instanceof Error ? error.message : 'No se pudo guardar.'); }
@@ -101,7 +99,10 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     ['Estado', ({ charging: 'Cargando', discharging: 'Descargando', rest: 'Reposo', unknown: 'Desconocido' })[String(d.batteryState)] || '—'],
     ['Confianza', ({ high: 'Alta', medium: 'Media', low: 'Baja', insufficient: 'Datos insuficientes' })[String(d.batterySocConfidence)] || '—'],
     ['Método', methods[String(d.batterySocMethod)] || '—'], ['Voltaje', val(d.batteryVoltage,'V')],
-    ['Voltaje promedio', val(d.batteryVoltageAverage,'V')], ['Corriente (+ entrega / − carga)', val(d.batteryCurrent,'A')],
+    ['Voltaje promedio', val(d.batteryVoltageAverage,'V')],
+    ['Corriente de entrada', val(typeof d.batteryCurrent === 'number' ? Math.max(0,-d.batteryCurrent) : null,'A')],
+    ['Corriente de salida', val(typeof d.batteryCurrent === 'number' ? Math.max(0,d.batteryCurrent) : null,'A')],
+    ['Origen de la corriente', d.batteryCurrentSource === 'measured' ? 'Lectura del inversor' : d.batteryCurrentSource === 'power-nominal' ? 'Estimada con potencia DC y voltaje nominal' : '—'],
     ['Voltaje compensado / ajuste', `${val(d.batteryVoltageCompensated,'V')} / ${val(d.batteryVoltageCompensation,'V')}`],
     ['Resistencia configurada / aprendida', `${val(d.batteryResistanceOhm,'mΩ',.001)} / ${val(d.batteryResistanceEstimatedOhm,'mΩ',.001)}`],
     ['Muestras de resistencia', val(d.batteryResistanceSamples)],
@@ -131,12 +132,23 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     {!d && !status && <p>Cargando SOC…</p>}
     {d && <dl>{stats.map(([label, value], index) => <div key={label} className={label === usableBatteryEnergyLabel ? 'battery-reserve-highlight' : index < 2 && d.batterySocWarning ? 'soc-tone-red' : ''}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
     {d && <div><strong>Regla de sincronización al 100 %</strong>
-      <p>Flotación a {val(data?.settings.floatV,'V')} (±{val(data?.settings.floatToleranceV,'V')}) y corriente de entrada entre 0 y 0,5 A. Se verifica con cada muestra nueva.</p>
+      <p>Flotación a {val(data?.settings.floatV,'V')} (±{val(data?.settings.floatToleranceV,'V')}) y corriente de entrada medida entre 0 y {val(d.batteryFloatMaxChargeA || 1,'A')}. Después el SOC sigue solo el balance de amperios-hora.</p>
       {Array.isArray(d.batteryFloatMissing) && d.batteryFloatMissing.length > 0 &&
         <p>Por confirmar: {d.batteryFloatMissing.map((condition) => conditions[String(condition)]).filter(Boolean).join(', ')}.</p>}
     </div>}
+    {d && <details><summary>Registro permanente de consumo</summary>
+      <p>Desde {when(d.batteryAccountingSince)} · Solo intervalos con datos. El consumo de la casa incluye todas las fuentes.</p>
+      <dl>
+        <div><dt>Consumo total de la casa</dt><dd>{val(d.batteryTotalHouseWh,'kWh',1000)}</dd></div>
+        <div><dt>Entregado por la batería</dt><dd>{val(d.batteryTotalDischargeWh,'kWh',1000)} · {val(d.batteryTotalDischargeAh,'Ah')}</dd></div>
+        <div><dt>Cargado en la batería</dt><dd>{val(d.batteryTotalChargeWh,'kWh',1000)} · {val(d.batteryTotalChargeAh,'Ah')}</dd></div>
+        <div><dt>De batería a la casa (atribuible)</dt><dd>{val(d.batteryTotalToHouseWh,'kWh',1000)}</dd></div>
+        <div><dt>Consumo y pérdidas del inversor (estimados, solo con batería)</dt><dd>{val(d.batteryTotalInverterLossWh,'kWh',1000)}</dd></div>
+        <div><dt>Descarga sin desglose confiable</dt><dd>{val(d.batteryTotalUnallocatedWh,'kWh',1000)}</dd></div>
+      </dl>
+    </details>}
     {data && <details onToggle={(e) => setChartsOpen(e.currentTarget.open)}><summary>Historial y curva de referencia</summary>
-      <p>La curva representa voltaje en reposo. Con carga o descarga, su equivalencia tiene menor confiabilidad.</p>
+      <p>La curva de voltaje es solo diagnóstica y nunca ajusta el SOC.</p>
       <Suspense fallback={<p>Cargando gráficos…</p>}>
         {charts.map((option, i) => <EChart key={i} className="soc-chart" option={option}/>)}
       </Suspense>
@@ -144,8 +156,6 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     {draft && <details><summary>Configuración SOC Mi Solar</summary>
       <p>Los ajustes se aplican a la estimación de Mi Solar. Reserva de autonomía: {draft.reserve} %.</p>
       <div className="soc-inputs">{Object.entries(labels).map(([key, label]) => <label key={key}>{label}<input type="number" step="any" disabled={!canManage || busy} value={Number.isFinite(draft[key]) ? Number(draft[key]) : ''} onChange={(e) => setDraft({ ...draft, [key]: e.target.valueAsNumber })}/></label>)}</div>
-      <label><input type="checkbox" checked={draft.compensatedCorrection} disabled={!canManage || busy}
-        onChange={(e) => setDraft({ ...draft, compensatedCorrection: e.target.checked })}/> Permitir corrección en reposo con resistencia de alta confianza</label>
       <h3>Curva de referencia</h3>
       <div className="soc-inputs">{draft.curve.map(([soc, voltage], i) => <div key={i}>
         <label>SOC (%)<input type="number" step="any" disabled={!canManage || busy} value={soc} onChange={(e) => setDraft({ ...draft, curve: draft.curve.map((point, j) => i === j ? [e.target.valueAsNumber, voltage] : point) })}/></label>
@@ -154,9 +164,6 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
       {canManage && <div className="soc-inputs">
         <button disabled={busy} onClick={() => void save('settings')}>Guardar parámetros</button>
         <button disabled={busy} onClick={() => void save('restore')}>Restaurar valores predeterminados</button>
-        <button disabled={busy} onClick={() => void save('rest')}>Recalibrar en reposo</button>
-        <label>SOC inicial (%)<input type="number" min="0" max="100" step="any" value={initial} onChange={(e) => setInitial(e.target.value)}/></label>
-        <button disabled={busy || !initial.trim()} onClick={() => void save('manual')}>Establecer SOC</button>
       </div>}
       <details><summary>Historial de calibraciones y ajustes</summary>
         <ul>{data?.events.map((event) => <li key={event.at}>{when(event.at)} · {event.kind === 'manual' ? `Calibración a ${val(event.soc,'%')}` : 'Parámetros guardados'}
