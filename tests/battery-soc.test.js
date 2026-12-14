@@ -48,51 +48,43 @@ let resting = step(null,0,26.1,0);
 for(let min=5;min<=60;min+=5) resting=step(resting,min,26.2,0);
 assert.equal(resting.method,'rest-voltage');
 assert.ok(resting.soc > 50 && resting.soc < 51);
-let active = step(null,0,26.2,20);
-let solarDrop = active;
-let floating = active;
-let indirect = active;
-let obscured = active;
-const powered = (state,min,v,amps,pv) => nextSoc(state, {
-  ...sample(min,v,amps), pv:{total_power:pv}, load:{active_power:650}
-},'isolar',DEFAULT_SOC,start+min*60_000);
-for(let min=5;min<=60;min+=5) {
-  const bulk = min <= 20;
-  active = step(active,min,bulk ? 28.7 : 27.4,bulk ? 20 : 4,bulk ? 'absorption' : 'float');
-  solarDrop = step(solarDrop,min,28.7,bulk ? 20 : 4,'absorption');
-  floating = step(floating,min,27.4,4,'float');
-  indirect = powered(indirect,min,bulk ? 28.7 : 27.4,bulk ? 20 : 4,1000);
-  obscured = powered(obscured,min,bulk ? 28.7 : 27.4,bulk ? 20 : 4,bulk ? 1300 : 680);
-  if(min === 25) assert.ok(active.soc<100,'Un único punto de flotación no sincroniza');
-  if(min === 55) {
-    assert.equal(active.method,'full');
-    assert.equal(active.ahIn,0);
-    assert.equal(active.cycleInWh,0);
-    assert.ok(active.todayInWh>0);
-  }
+const legacyState = { ...initial, soc: 94.23, cycle: { locked: true } };
+for (const amp of [0, .2, .5]) {
+  const full = step(legacyState, 5, 27.4, amp);
+  assert.equal(full.soc, 100);
+  assert.equal(full.method, 'full');
+  assert.equal(full.synchronization.evidence, 'float-tail');
+  assert.equal(full.synchronizationCount, 1);
+  assert.equal(full.ahIn, 0);
+  assert.equal(full.cycleOutWh, 0);
+  assert.equal(socTelemetry(full, DEFAULT_SOC, full.time).batteryFloatProgress, 100);
 }
+assert.equal(step(null, 0, 27.4, 0).soc, 100, 'Una muestra nueva en regla basta, incluso sin historial');
+assert.equal(nextSoc(legacyState,sample(5,27.4,0),'isolar',DEFAULT_SOC,start+40*60_000),null,'Una muestra vieja no reinicia el SOC');
+for (const [volts, amps] of [[27.4,-.1],[27.4,.51],[27.4,4],[27.3,0],[28.7,0],[27.4,null]]) {
+  assert.ok(step(legacyState, 5, volts, amps, 'float').soc < 100);
+}
+const dcOut = nextSoc(legacyState, sample(5, 27.4, 0, null, {power:27.4}), 'isolar',DEFAULT_SOC,start+5*60_000);
+assert.equal(dcOut.current, -1, 'Si los amperes aparecen en cero pero hay descarga DC registrada, no sincronizar');
+assert.ok(dcOut.soc < 100);
+let active = step(legacyState,5,27.4,0);
+for (let min=10;min<=40;min+=5) active = step(active,min,27.4,.2);
 assert.equal(active.synchronizationCount,1);
 assert.equal(active.cycle.phase,'float-confirmed');
-assert.ok(solarDrop.soc<100);
-assert.ok(floating.soc<100);
-assert.ok(obscured.soc<100);
-assert.equal(indirect.synchronizationCount,1);
-assert.equal(indirect.synchronization.evidence,'electrical');
-active = step(active,65,25.8,-26);
-assert.ok(active.soc>99,'Una partida no hace que la caída de voltaje se convierta en pérdida de SOC');
+assert.equal(active.soc,100);
+active = step(active,45,25.8,-26);
+assert.ok(active.soc>99,'Una partida no convierte la caída de voltaje en pérdida ficticia de SOC');
 assert.ok(active.compensatedV>active.voltage);
-const recovered = step(active,70,26.55,-25);
-assert.ok(recovered.soc<active.soc,'La recuperación de voltaje no aumenta el SOC bajo consumo permanente');
-active = recovered;
-for(let min=75;min<=140;min+=5) {
-  const discharge = min<=85;
-  const bulk = min<=105;
-  active = step(active,min,discharge ? 26.4 : bulk ? 28.7 : 27.4,
-    discharge ? -26 : bulk ? 30 : 0,discharge ? null : bulk ? 'absorption' : 'float');
-}
+const recovered = nextSoc(active, {...sample(50,26,-26),load:{active_power:5000}},'isolar',DEFAULT_SOC,start+50*60_000);
+almost(recovered.soc, active.soc - (26*5/60)/450*100);
+almost(recovered.cycleOutWh-active.cycleOutWh, (25.8+26)/2*26*5/60);
+assert.ok(recovered.soc<active.soc,'El consumo AC no se resta por segunda vez');
+active = step(recovered,55,27.4,.5);
 assert.equal(active.synchronizationCount,2);
 assert.equal(active.soc,100);
-assert.equal(active.resistance.samples,0,'cinco minutos no resuelven los escalones de resistencia');
+active = step(active,60,26.4,-26);
+for (let min=65;min<=130;min+=5) active = step(active,min,26.2,0);
+assert.ok(active.soc>99, 'Tras sincronizar, el reposo no reemplaza el saldo medido por la curva');
 assert.equal(upgradeSocSettings({fullMinutes:15},'1.0.0').fullMinutes,30);
 assert.equal(socTelemetry(step(null,0,25.7,0),DEFAULT_SOC,start).batterySocWarning,true);
 

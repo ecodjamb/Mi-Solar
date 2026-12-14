@@ -1,10 +1,10 @@
-export const SOC_VERSION = '2.0.0';
+export const SOC_VERSION = '2.1.0';
 const legacyCurve = [[0,23],[5,23.8],[10,24.7],[15,25.15],[20,25.6],[30,25.85],[40,26],[50,26.1],[60,26.2],[70,26.35],[80,26.5],[90,26.7],[95,26.9],[100,27.2]];
 export const DEFAULT_SOC = Object.freeze({
   batteries: 6, series: 2, parallel: 3, individualAh: 150,
   nominalAh: 450, effectiveAh: 450, nominalV: 25.6, nominalWh: 11520,
   floatV: 27.4, absorptionV: 28.8, fullV: 28.6, taperA: 9, fullMinutes: 30,
-  floatToleranceV: .15, resistanceOhm: .005, compensatedCorrection: false,
+  floatToleranceV: .05, resistanceOhm: .005, compensatedCorrection: false,
   restA: 4.5, restMinutes: 60, averageMinutes: 5, efficiency: .99,
   low: 25, reserve: 20, critical: 10, maxGapMinutes: 16,
   curve: [[0,20],[5,23],[10,24.1],[15,24.9],[20,25.65],[30,25.85],[40,26],[50,26.1],[60,26.2],[70,26.35],[80,26.55],[90,26.7],[95,26.8],[100,27.2]]
@@ -28,6 +28,7 @@ export function upgradeSocSettings(settings, version) {
   if (version !== SOC_VERSION) {
     if (JSON.stringify(upgraded.curve) === JSON.stringify(legacyCurve)) upgraded.curve = DEFAULT_SOC.curve;
     if (upgraded.fullMinutes === 15) upgraded.fullMinutes = 30;
+    if (upgraded.floatToleranceV === .15) upgraded.floatToleranceV = DEFAULT_SOC.floatToleranceV;
   }
   return upgraded;
 }
@@ -70,52 +71,29 @@ export function socLevel(soc) {
     : soc >= 20 ? 'low' : soc >= 10 ? 'very-low' : 'critical';
 }
 
-function floatCycle(previous, point, continuous, ahIn, ahOut, config) {
+const FLOAT_TAIL_A = 0.5;
+const FLOAT_RULE = 'float-tail';
+
+function floatCycle(previous, point, continuous, ahOut, config) {
   const old = previous?.cycle || {};
-  const valid = continuous && point.current != null && point.voltage != null;
-  const inBand = point.voltage != null && Math.abs(point.voltage-config.floatV) <= config.floatToleranceV + 1e-9;
-  const netDischarge = point.current != null && point.current < -config.restA && !inBand;
-  const rearmAh = netDischarge && valid ? (old.rearmAh || 0)+ahOut : 0;
-  const locked = old.locked === true && rearmAh < 2;
-  const activeCharge = valid && point.current > 0;
-  const chargeAh = !locked && activeCharge ? (old.chargeAh || 0)+ahIn : 0;
-  const bulk = activeCharge && !locked && (old.bulk === true || point.current > config.taperA);
-  const high = activeCharge && !locked && (old.high === true || point.voltage >= config.fullV);
-  const chargerConfirmed = point.stage === 'float';
-  const gridHeadroom = point.grid && point.gridW != null && point.load != null && point.gridW >= point.load+120;
-  const powerAvailable = gridHeadroom || (point.pv != null && point.load != null &&
-    point.pv >= point.load + 120 && (previous?.pv == null || point.pv >= previous.pv - Math.max(150,previous.pv*.25)));
-  const knownOtherStage = point.stage != null && !chargerConfirmed;
-  const priorCharge = bulk && chargeAh >= 2;
-  const evidence = chargerConfirmed || (!knownOtherStage && high && powerAvailable);
-  const pending = [];
-  if (!valid) pending.push('telemetry');
-  if (!inBand) pending.push('voltage');
-  if (!(point.current >= 0 && point.current <= config.taperA) || point.current == null) pending.push('current');
-  if (!priorCharge) pending.push('prior-charge');
-  if (!evidence) pending.push('charger-evidence');
-  if (locked) pending.push('new-cycle');
-  // Some inverters report exactly zero net current in float. Preserve the
-  // accumulated evidence on valid residual samples that follow bulk charge.
-  const residual = valid && point.current === 0 && inBand && !locked;
-  const keepPrior = residual && old.bulk && old.chargeAh >= 2;
-  if (keepPrior) pending.splice(pending.indexOf('prior-charge'),1);
-  if (keepPrior && !knownOtherStage && old.high && powerAvailable) {
-    const i = pending.indexOf('charger-evidence');
-    if (i >= 0) pending.splice(i,1);
-  }
-  const since = pending.length === 0 ? old.since ?? point.time : null;
-  const minutes = since == null ? 0 : (point.time-since)/minute;
-  const synchronized = since != null && minutes >= config.fullMinutes;
+  const valid = finite(point.current) && finite(point.voltage);
+  const inBand = valid && Math.abs(point.voltage-config.floatV) <= config.floatToleranceV + 1e-9;
+  const tail = valid && point.current >= 0 && point.current <= FLOAT_TAIL_A + 1e-9;
+  const alreadyAnchored = old.rule === FLOAT_RULE && old.locked === true;
+  const rearmAh = alreadyAnchored ? (old.rearmAh || 0)+ahOut : 0;
+  // Re-anchor only after actual discharge; one long float is one calibration.
+  const leftFloatDischarging = valid && !inBand && point.current < -.05;
+  const locked = alreadyAnchored && !leftFloatDischarging && rearmAh < 2;
+  const qualifies = inBand && tail;
+  const synchronized = qualifies && !locked;
+  const since = qualifies ? (continuous && old.rule === FLOAT_RULE ? old.since ?? point.time : point.time) : null;
+  const missing = !valid ? ['telemetry'] : [...(!inBand ? ['voltage'] : []), ...(!tail ? ['current'] : [])];
   return {
-    locked: locked || synchronized, rearmAh, chargeAh: keepPrior ? old.chargeAh : chargeAh,
-    bulk: keepPrior ? old.bulk : bulk, high: keepPrior ? old.high : high,
-    since, synchronized, minutes: locked && valid && inBand && point.current >= 0 && point.current <= config.taperA ? old.minutes || 0 : minutes,
-    phase: synchronized ? 'synchronized' : locked && valid && inBand && point.current >= 0 && point.current <= config.taperA ? 'float-confirmed'
-      : since != null ? 'float-pending' : !valid ? 'insufficient' : point.current < -config.restA ? 'discharging'
-      : priorCharge && point.current <= config.taperA ? 'near-full' : point.current > .05 ? 'charging'
-      : point.resting ? 'rest' : 'insufficient',
-    missing: pending, evidence: chargerConfirmed ? 'charger-stage' : evidence || (keepPrior && old.high && powerAvailable) ? 'electrical' : null
+    rule: FLOAT_RULE, locked: locked || synchronized, rearmAh: locked ? rearmAh : 0, since,
+    synchronized, minutes: since == null ? 0 : (point.time-since)/minute,
+    phase: synchronized ? 'synchronized' : qualifies ? 'float-confirmed' : !valid ? 'insufficient'
+      : point.current < -.05 ? 'discharging' : point.current > .05 ? 'charging' : point.resting ? 'rest' : 'insufficient',
+    missing, evidence: qualifies ? FLOAT_RULE : null
   };
 }
 
@@ -149,7 +127,9 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
       (previous?.time != null && (time <= previous.time || Math.floor(time / minute) === Math.floor(previous.time / minute) ||
         (source !== previous.source && time-previous.time < minute)))) return null;
   const voltage = finite(b.voltage) && b.voltage >= 18 && b.voltage <= 33 ? b.voltage : null;
-  let current = finite(b.current) ? -b.current : finite(b.power) && voltage ? -b.power / voltage : null;
+  // Use DC at the bank, never total AC load or PV.
+  const dcCurrent = finite(b.power) && voltage != null ? -b.power / voltage : null;
+  let current = finite(b.current) && (b.current !== 0 || dcCurrent == null) ? -b.current : dcCurrent;
   if (current != null && Math.abs(current) > 400) current = null;
   if (voltage == null && current == null) return null;
   const power = voltage != null && current != null ? voltage * current : null;
@@ -175,7 +155,7 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
   const point = { time, current, voltage, power, stage, source, resting: restMinutes >= config.restMinutes,
     pv: canonical.pv?.total_power ?? null, load: canonical.load?.active_power ?? null,
     grid: canonical.grid?.active === true, gridW: canonical.grid?.power ?? null };
-  const cycle = floatCycle(previous, point, continuous, ahIn, ahOut, config);
+  const cycle = floatCycle(previous, point, continuous, ahOut, config);
   const resistanceSamples = resistanceEstimate(previous, point);
   const resistance = resistanceSummary(resistanceSamples);
   const ohm = resistance.confidence === 'high' ? resistance.estimated : config.resistanceOhm;
@@ -191,7 +171,7 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
     const ceiling = previous?.calibration && previous?.cycle?.locked ? 100 : Math.max(99.4, previous?.soc || 0);
     soc = clamp(soc+(ahIn*config.efficiency-ahOut)/config.effectiveAh*100, 0, ceiling);
   }
-  if (soc != null && estimated != null && (restMinutes >= config.restMinutes || (current == null && !['bulk','absorption','float','finishing'].includes(stage)))) {
+  if (!previous?.synchronization && soc != null && estimated != null && (restMinutes >= config.restMinutes || (current == null && !['bulk','absorption','float','finishing'].includes(stage)))) {
     const compensated = current != null && config.compensatedCorrection && resistance.confidence === 'high' && compensatedSoc != null;
     const target = compensated ? compensatedSoc : current == null ? voltageSoc(voltage, config.curve) : estimated;
     const adjustment = (continuous ? elapsed : 0)/(target >= 30 && target <= 80 && current != null ? 60 : 15);
@@ -210,7 +190,7 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
     calibration = new Date(time).toISOString();
     calibrationEvent = 'full';
     synchronization = { at: calibration, voltage, current, power, stage, evidence: cycle.evidence,
-      pv: point.pv, load: point.load, grid: point.grid, floatMinutes: cycle.minutes, chargeAh: cycle.chargeAh };
+      pv: point.pv, load: point.load, grid: point.grid, floatMinutes: cycle.minutes };
     unobserved = false;
   }
   return { ...point, soc, average, estimated, compensatedV, compensatedSoc, resistance, resistanceSamples,
@@ -267,8 +247,8 @@ export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now()) {
     batteryResistanceSamples: state?.resistance?.samples ?? 0, batteryResistanceConfidence: state?.resistance?.confidence ?? 'insufficient',
     batteryFloatState: stale ? 'insufficient' : state?.cycle?.phase ?? 'insufficient',
     batteryFloatMinutes: stale ? 0 : state?.cycle?.minutes ?? 0,
-    batteryFloatProgress: stale ? 0 : clamp((state?.cycle?.minutes || 0)/config.fullMinutes*100,0,100),
-    batteryFloatMissing: stale ? ['telemetry'] : state?.cycle?.missing ?? ['prior-charge'],
+    batteryFloatProgress: !stale && ['synchronized','float-confirmed'].includes(state?.cycle?.phase) ? 100 : 0,
+    batteryFloatMissing: stale ? ['telemetry'] : state?.cycle?.missing ?? ['telemetry'],
     batterySocLastSynchronization: state?.synchronization ?? null,
     batterySocSynchronizationAgeMinutes: state?.synchronization ? Math.max(0,Math.floor((now-Date.parse(state.synchronization.at))/minute)) : null,
     batterySocSynchronizationCount: state?.synchronizationCount ?? 0,

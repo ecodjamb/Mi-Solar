@@ -16,8 +16,7 @@ const labels: Record<string, string> = {
   batteries: 'Número de baterías', series: 'Baterías en serie', parallel: 'Ramas en paralelo',
   individualAh: 'Capacidad individual (Ah)', nominalAh: 'Capacidad nominal (Ah)', effectiveAh: 'Capacidad efectiva (Ah)',
   nominalV: 'Voltaje nominal (V)', nominalWh: 'Energía nominal (Wh)', floatV: 'Flotación (V)',
-  absorptionV: 'Absorción de referencia (V)', fullV: 'Umbral de sincronización (V)', taperA: 'Corriente final (A)',
-  fullMinutes: 'Confirmación de flotación (min)', floatToleranceV: 'Tolerancia de flotación (± V)',
+  absorptionV: 'Absorción de referencia (V)', floatToleranceV: 'Tolerancia de flotación (± V)',
   resistanceOhm: 'Resistencia equivalente experimental (Ω)', restA: 'Corriente máxima de reposo (A)',
   restMinutes: 'Reposo mínimo (min)', averageMinutes: 'Promedio de voltaje (min)', efficiency: 'Eficiencia (0,99 = 99 %)',
   low: 'Alerta baja (%)', reserve: 'Reserva (%)', critical: 'Alerta crítica (%)', maxGapMinutes: 'Intervalo máximo integrable (min)'
@@ -36,7 +35,7 @@ const phases: Record<string,string> = {
   'near-full': 'Carga próxima a completarse', charging: 'Cargando', discharging: 'Descargando', rest: 'Reposo', insufficient: 'Datos insuficientes'
 };
 const conditions: Record<string,string> = {
-  telemetry: 'telemetría continua', voltage: 'voltaje de flotación', current: 'corriente residual', 'prior-charge': 'carga previa',
+  telemetry: 'voltaje y corriente recientes', voltage: 'voltaje de flotación', current: 'corriente de entrada entre 0 y 0,5 A', 'prior-charge': 'carga previa',
   'charger-evidence': 'evidencia del cargador o energía disponible', 'new-cycle': 'un nuevo ciclo de descarga y carga'
 };
 function options(points: Point[], series: [string, string][], unit: string, divisor = 1) {
@@ -131,7 +130,8 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     {status && <p role="status">{status}</p>}
     {!d && !status && <p>Cargando SOC…</p>}
     {d && <dl>{stats.map(([label, value], index) => <div key={label} className={label === usableBatteryEnergyLabel ? 'battery-reserve-highlight' : index < 2 && d.batterySocWarning ? 'soc-tone-red' : ''}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
-    {d && <div><label>Confirmación de flotación <progress value={Number(d.batteryFloatProgress || 0)} max={100}/></label>
+    {d && <div><strong>Regla de sincronización al 100 %</strong>
+      <p>Flotación a {val(data?.settings.floatV,'V')} (±{val(data?.settings.floatToleranceV,'V')}) y corriente de entrada entre 0 y 0,5 A. Se verifica con cada muestra nueva.</p>
       {Array.isArray(d.batteryFloatMissing) && d.batteryFloatMissing.length > 0 &&
         <p>Por confirmar: {d.batteryFloatMissing.map((condition) => conditions[String(condition)]).filter(Boolean).join(', ')}.</p>}
     </div>}

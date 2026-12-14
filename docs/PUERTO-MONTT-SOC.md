@@ -12,14 +12,17 @@ controles de ambos sitios. El cálculo no consulta los proveedores ni envía ór
 - Se integra la corriente DC con intervalos reales, sin repetir un minuto ya
   contabilizado. Se descartan muestras fuera de orden, sin fecha fiable o
   demasiado antiguas. Se omiten intervalos superiores al máximo configurado.
-- Una batería en reposo confirmado converge gradualmente a la referencia. Sin
-  corriente ni potencia DC, el voltaje aporta una estimación de baja confianza.
-  Una muestra bajo carga nunca corrige el SOC por caída de voltaje.
-- Para sincronizar a 100 % se requieren carga previa verificada, corriente residual
-  de 0 a 9 A y 30 minutos dentro de 27,4 ±0,15 V. Sin una fase explícita de flotación,
-  también se exige haber observado voltaje de absorción y disponibilidad sostenida
-  de energía de carga. Tras sincronizar, se bloquea otro anclaje hasta observar
-  una nueva descarga acumulada de al menos 2 Ah fuera de la banda y otra carga.
+- Antes de la primera sincronización, el reposo confirmado permite una corrección
+  gradual por voltaje. Después se conserva el balance del banco en vez de sustituirlo
+  por la curva. Si falta corriente y potencia DC se conserva el último saldo calibrado.
+- La primera muestra nueva y válida dentro de 27,4 ±0,05 V con corriente DC
+  **de entrada de 0 a 0,5 A** sincroniza el SOC a 100 %. No se exige historial de
+  absorción ni esperar 30 minutos. La sincronización no se repite mientras continúe
+  la flotación; una descarga fuera de la banda o 2 Ah de descarga acumulada la rearma.
+- Desde el 100 % se descuentan Ah de descarga y se suman Ah de carga con eficiencia
+  del 99 %. El registro en kWh integra la potencia DC del banco. Ya incluye lo que
+  la batería entrega para alimentar la casa y el inversor; restar además el consumo
+  AC duplicaría energía y podría contar energía proveniente de la red o de los paneles.
 - El voltaje se compensa con una resistencia experimental de 5 mΩ. El estimador
   aprende únicamente de escalones simultáneos de tensión y corriente de hasta
   10 segundos, con generación y carga AC estables. Con la frecuencia normal de
@@ -67,7 +70,7 @@ existente de acceso del servidor; no modifica las tablas de telemetría. Cada
 fila conserva versión, configuración y estado. Una clave primaria de revisión
 impide que dos instancias calculen y guarden sobre el mismo estado previo.
 
-Después, publicar v8.81.1 siguiendo el flujo habitual de la rama principal.
+Publicar siguiendo el flujo habitual de la rama principal.
 Comprobar dos rondas de telemetría, comparar Inicio, API y Monitor con la misma
 muestra y verificar que El Arrayán mantiene su SOC de origen. Si aún no hay
 calibración, mostrar «pendiente de calibración». Con el dispositivo físico

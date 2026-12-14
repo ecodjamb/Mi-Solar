@@ -1,3 +1,7 @@
+# Mi Solar v8.81.5
+
+- Puerto Montt sincroniza el SOC al 100 % con flotación y corriente de entrada de 0 a 0,5 A; después conserva el balance DC de la batería.
+
 # Mi Solar v8.81.4
 
 - Aguas separa las acciones de editar y borrar del contenido de cada lectura, con botones táctiles que se adaptan al ancho disponible.
