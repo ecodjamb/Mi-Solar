@@ -211,21 +211,22 @@ function BatterySocIcon({ soc }: { soc: number }) {
   </svg>;
 }
 
-function Node({ className, icon: Icon, indicator, title, value, status, accumulated, details, subtitle, subtitleAfterValue }: {
+function Node({ className, icon: Icon, indicator, title, showTitle = true, value, status, accumulated, details, subtitle, subtitleLabel = usableBatteryEnergyLabel }: {
   className: string;
   icon?: LucideIcon;
   indicator?: ReactNode;
   title: string;
+  showTitle?: boolean;
   value: string;
   status: string;
   accumulated: ReactNode;
   details: Detail[];
   subtitle?: string;
-  subtitleAfterValue?: boolean;
+  subtitleLabel?: string;
 }) {
-  const caption = subtitle ? <div className="simple-battery-reserve battery-reserve-highlight"><b>{subtitle}</b><small>{usableBatteryEnergyLabel}</small></div> : null;
+  const caption = subtitle ? <div className="simple-battery-reserve battery-reserve-highlight"><b>{subtitle}</b><small>{subtitleLabel}</small></div> : null;
   return <article className={`simple-flow-node ${className}`} tabIndex={0}>
-    <div className="simple-flow-node-main">{indicator || (Icon ? <Icon size={30}/> : null)}<div><small>{title}</small>{!subtitleAfterValue && caption}<strong>{value}</strong>{subtitleAfterValue && caption}<span>{status}</span></div></div>
+    <div className="simple-flow-node-main">{indicator || (Icon ? <Icon size={30}/> : null)}<div>{showTitle && <small>{title}</small>}<strong>{value}</strong>{caption}<span className="simple-flow-node-status">{status}</span></div></div>
     <div className="simple-flow-daily">{accumulated}</div>
     <FlowDetails title={title} details={details}/>
   </article>;
@@ -368,7 +369,12 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
     {!hideHeader?<header className="section-head"><div><small>{historical?'Flujo histórico':'Flujo instantáneo'}</small><h2>{historical?dateLabel:'Tu sistema ahora'}</h2></div><span className={`status-dot ${liveStatus==='En línea'?'is-fresh':'is-stale'}`}>{historical?'Sin animación':liveStatus}</span></header>:null}
     <div className="simple-energy-flow">
       <Node className="simple-solar" icon={PanelsTopLeft} title={pvCount === 2 ? 'Paneles · PV1 + PV2' : 'Paneles'} value={watts(solar)} status={solarStatus} accumulated={<><span>Hoy: {kwh(today.solar)} · PV1 {kwh(today.pv1)}{pvCount === 2 ? ` · PV2 ${kwh(today.pv2)}` : ''}</span>{daySolarPotentialKwh!=null?<small>Producción prevista hoy: <b>{kwh(daySolarPotentialKwh)}</b></small>:null}</>} details={solarDetails}/>
-      <Node className={socTone ? `simple-battery soc-tone-${socTone}` : 'simple-battery'} indicator={<BatterySocIcon soc={soc}/>} title={presentationMode?'Batería':`Batería · ${socLabel}`} value={presentationMode?socLabel:watts(Math.max(charge, discharge))} subtitle={estimatedSoc || batteryBank ? availableEnergy ?? 'Sin dato' : undefined} subtitleAfterValue={presentationMode} status={data.batteryDataStale ? 'SOC desactualizado' : batteryStatus} accumulated={<><span>Hoy: cargada {kwh(today.charge)} · entregada {kwh(today.discharge)}</span>{batteryConsistency&&batteryBank?<BatteryConsistencyBadge check={batteryConsistency} bank={batteryBank}/>:null}</>} details={batteryDetails}/>
+      <Node className={`simple-battery${presentationMode ? '' : ' is-home-battery'}${socTone ? ` soc-tone-${socTone}` : ''}`}
+        indicator={<BatterySocIcon soc={soc}/>} title="Batería" showTitle={presentationMode} value={socLabel}
+        subtitle={estimatedSoc || batteryBank ? availableEnergy ?? 'Sin dato' : undefined}
+        subtitleLabel={presentationMode ? usableBatteryEnergyLabel : 'Energía útil restante'}
+        status={data.batteryDataStale ? 'SOC desactualizado' : batteryStatus}
+        accumulated={<><span>Hoy: cargada {kwh(today.charge)} · entregada {kwh(today.discharge)}</span>{batteryConsistency&&batteryBank?<BatteryConsistencyBadge check={batteryConsistency} bank={batteryBank}/>:null}</>} details={batteryDetails}/>
       <article className="simple-inverter" tabIndex={0}>
         <Server size={39}/><small className="simple-inverter-mode">Inversor <b>({outputPriority})</b></small><strong>{watts(inverterPower)}</strong><span>Operando</span>
         <div className={`simple-inverter-own-use${inverterMetrics.estimatedOwnConsumptionW == null ? ' is-unavailable' : ''}`}>

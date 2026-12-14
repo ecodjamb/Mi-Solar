@@ -23,5 +23,10 @@ assert.equal(bankEnergyAboveReserve(50, 20.48, 19.456).availableKwh.toFixed(2), 
 assert.equal(bankEnergyAboveReserve(4, 20.48, 19.456).availableKwh, 0);
 assert.equal(bankEnergyAboveReserve(NaN, 20.48, 19.456), null);
 assert.match(source,/batteryAvailableWh/,'Puerto Montt debe usar la energía sobre la reserva de la API.');
+assert.match(source,/title="Batería" showTitle=\{presentationMode\} value=\{socLabel\}/,'En Inicio el porcentaje es el dato principal y no se duplica como título.');
+assert.match(source,/subtitleLabel=\{presentationMode \? usableBatteryEnergyLabel : 'Energía útil restante'\}/,'El rótulo corto solo se aplica a Inicio.');
+assert.match(source,/<strong>\{value\}<\/strong>\{caption\}<span className="simple-flow-node-status">\{status\}/,'La energía útil queda debajo del porcentaje y antes del estado de potencia.');
+const css = fs.readFileSync(new URL('../src/styles/app.css',import.meta.url),'utf8');
+assert.match(css,/\.simple-battery\.is-home-battery [^{]*:is\(\.simple-flow-node-status, \.simple-battery-reserve > b, \.simple-battery-reserve > small\)\s*\{\s*font-size: var\(--home-battery-secondary\)/);
 
 console.log('battery-soc-icon.test.js OK');

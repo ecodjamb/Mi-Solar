@@ -1156,5 +1156,19 @@
 .simple-battery .simple-flow-node-main .simple-battery-reserve { margin: 4px 0; padding: 4px 6px; border-inline-start: 2px solid #68dda6; }
 .simple-battery .simple-flow-node-main .simple-battery-reserve b { display: block; color: #9ff2c5; font-size: clamp(13px, 1.4vw, 21px); line-height: 1.12; white-space: nowrap; }
 .simple-battery .simple-flow-node-main .simple-battery-reserve small { padding: 0; color: #d2e9df; font-size: clamp(9px, 1.05vw, 15px); line-height: 1.15; font-weight: 650; }
+.simple-battery.is-home-battery { --home-battery-secondary: 12px; }
+.simple-battery.is-home-battery .simple-flow-node-main { align-items: flex-start; }
+.simple-battery.is-home-battery .soc-battery-icon { flex-shrink: 0; }
+.simple-battery.is-home-battery .simple-flow-node-main strong { font-size: clamp(25px, 3vw, 34px); font-variant-numeric: tabular-nums; }
+.simple-battery.is-home-battery:not([class*="soc-tone-"]) .simple-flow-node-main strong { color: #44d995; }
+.simple-battery.is-home-battery .simple-flow-node-main .simple-battery-reserve { border: 1px solid rgba(104, 221, 166, .55); }
+.simple-battery.is-home-battery .simple-flow-node-main :is(.simple-flow-node-status, .simple-battery-reserve > b, .simple-battery-reserve > small) {
+  font-size: var(--home-battery-secondary);
+  line-height: 1.2;
+}
+@media (max-width: 680px) {
+  .simple-battery.is-home-battery { --home-battery-secondary: 10px; }
+  .simple-battery.is-home-battery .simple-flow-node-main strong { font-size: clamp(20px, 5.5vw, 27px); }
+}
 .flow-details-popover.flow-details-portal dl > .battery-reserve-highlight { padding: 8px; margin-bottom: 3px; }
 .flow-details-popover .battery-reserve-highlight dd, .soc-panel .battery-reserve-highlight dd { color: #9ff2c5; font-weight: 800; }

@@ -1,3 +1,7 @@
+# Mi Solar v8.81.8
+
+- Inicio destaca el porcentaje de batería y presenta los kWh útiles y la potencia como información secundaria.
+
 # Mi Solar v8.81.7
 
 - Puerto Montt compara el SOC por Ah con una estimación por Wh, con recargas parciales, reserva y cobertura visibles. No cambia el porcentaje principal.
