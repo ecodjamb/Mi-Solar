@@ -38,7 +38,7 @@ const phases: Record<string,string> = {
   'near-full': 'Carga próxima a completarse', charging: 'Cargando', discharging: 'Descargando', rest: 'Reposo', insufficient: 'Datos insuficientes'
 };
 const conditions: Record<string,string> = {
-  telemetry: 'voltaje y corriente recientes', voltage: 'voltaje de flotación', current: 'corriente de entrada entre 0 y 0,5 A', 'prior-charge': 'carga previa',
+  telemetry: 'voltaje y corriente medidos y recientes', voltage: 'voltaje de flotación', current: 'corriente medida de 0 A', 'prior-charge': 'carga previa',
   'charger-evidence': 'evidencia del cargador o energía disponible', 'new-cycle': 'un nuevo ciclo de descarga y carga'
 };
 function options(points: Point[], series: [string, string][], unit: string, divisor = 1) {
@@ -159,7 +159,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     </section>}
     {d && <dl>{stats.map(([label, value], index) => <div key={label} className={label === usableBatteryEnergyLabel ? 'battery-reserve-highlight' : index < 2 && d.batterySocWarning ? 'soc-tone-red' : ''}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
     {d && <div><strong>Regla de sincronización al 100 %</strong>
-      <p>Flotación a {val(data?.settings.floatV,'V')} (±{val(data?.settings.floatToleranceV,'V')}) y corriente de entrada medida entre 0 y {val(d.batteryFloatMaxChargeA || 1,'A')}. Después el SOC sigue solo el balance de amperios-hora.</p>
+      <p>Flotación a {val(data?.settings.floatV,'V')} (±{val(data?.settings.floatToleranceV,'V')}) y corriente medida de exactamente 0 A. Después el SOC principal sigue el balance de amperios-hora y la comparación sigue los Wh.</p>
       {Array.isArray(d.batteryFloatMissing) && d.batteryFloatMissing.length > 0 &&
         <p>Por confirmar: {d.batteryFloatMissing.map((condition) => conditions[String(condition)]).filter(Boolean).join(', ')}.</p>}
     </div>}

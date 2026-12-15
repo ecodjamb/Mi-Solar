@@ -82,7 +82,7 @@ export async function batterySocHistory() {
       const settings = upgradeSocSettings(row.settings,row.algorithm_version);
       const sampledAt = Date.parse(row.sampled_at);
       return { at: row.sampled_at, ...socTelemetry(row.state, settings, sampledAt, { historical: true }),
-        ...energyComparisonTelemetry(row.state, settings, sampledAt),
+        ...energyComparisonTelemetry(row.state, settings, sampledAt, { historical: true }),
         ...diagnostic(row), batteryCalibrationEvent: row.state?.calibrationEvent ?? null };
     }),
     events: (events || []).map(({ recorded_at: at, kind, state, settings }) => ({ at, kind: state?.calibrationEvent ? 'manual' : kind, method: state?.method, soc: state?.soc, settings: kind === 'settings' ? settings : undefined })),

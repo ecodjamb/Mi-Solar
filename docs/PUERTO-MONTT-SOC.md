@@ -16,9 +16,11 @@ controles de ambos sitios. El cálculo no consulta los proveedores ni envía ór
   Se preservan las referencias históricas que sí califican. La curva, el voltaje
   compensado y la lectura Voltronic se conservan como diagnóstico, sin ajustar el SOC.
 - La primera muestra nueva y válida dentro de 27,4 ±0,05 V con corriente DC
-  **de entrada medida de 0 a 1 A, inclusive**, sincroniza el SOC a 100 %. No se exige historial de
+  **medida de exactamente 0 A** sincroniza el SOC a 100 %. Una lectura de 1 A no califica. No se exige historial de
   absorción ni esperar 30 minutos. La sincronización no se repite mientras continúe
   la flotación; la siguiente descarga registrada la rearma para un nuevo ciclo.
+  Los anclajes previos de corriente distinta de cero se conservan en el historial,
+  pero el cálculo actual espera una nueva referencia a 0 A.
 - Desde el 100 % se descuentan Ah de descarga y se suman Ah de carga con eficiencia
   del 99 %. No se redondea la corriente antes de integrar. Si falta el amperaje pero
   existe potencia DC de la batería, los Ah se estiman con el voltaje **nominal fijo** del
@@ -46,7 +48,7 @@ controles de ambos sitios. El cálculo no consulta los proveedores ni envía ór
 
 Desde v8.81.7, **Batería → Comparación por energía** guarda en paralelo un saldo por Wh.
 No se usa para el porcentaje principal ni para notificaciones o automatizaciones.
-Comienza en una muestra nueva de flotación válida con 0–1 A de entrada. La base inicial
+Comienza en una muestra nueva de flotación válida con exactamente 0 A medidos. La base inicial
 es la capacidad nominal de 11.520 Wh, no una capacidad medida. La energía disponible
 se calcula por separado restando la reserva configurada (20 % inicialmente).
 

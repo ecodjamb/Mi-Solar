@@ -1,3 +1,7 @@
+# Mi Solar v8.81.9
+
+- Puerto Montt exige exactamente 0 A medidos al voltaje de flotación para fijar el 100 %, sin cambiar los balances por Ah y Wh.
+
 # Mi Solar v8.81.8
 
 - Inicio destaca el porcentaje de batería y presenta los kWh útiles y la potencia como información secundaria.

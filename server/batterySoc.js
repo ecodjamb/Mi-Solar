@@ -1,4 +1,4 @@
-export const SOC_VERSION = '3.1.0';
+export const SOC_VERSION = '3.2.0';
 const legacyCurve = [[0,23],[5,23.8],[10,24.7],[15,25.15],[20,25.6],[30,25.85],[40,26],[50,26.1],[60,26.2],[70,26.35],[80,26.5],[90,26.7],[95,26.9],[100,27.2]];
 export const DEFAULT_SOC = Object.freeze({
   batteries: 6, series: 2, parallel: 3, individualAh: 150,
@@ -71,7 +71,7 @@ export function socLevel(soc) {
     : soc >= 20 ? 'low' : soc >= 10 ? 'very-low' : 'critical';
 }
 
-export const FLOAT_TAIL_A = 1;
+export const FLOAT_TAIL_A = 0;
 const FLOAT_RULE = 'float-tail';
 
 function floatVoltage(voltage, config) {
@@ -80,8 +80,7 @@ function floatVoltage(voltage, config) {
 
 export function hasFloatReference(state, config = DEFAULT_SOC) {
   const reference = state?.synchronization;
-  return Boolean(reference && finite(reference.current) &&
-    reference.current >= 0 && reference.current <= FLOAT_TAIL_A + 1e-9 &&
+  return Boolean(reference && reference.current === FLOAT_TAIL_A &&
     (reference.evidence === FLOAT_RULE || floatVoltage(reference.voltage, config)));
 }
 
@@ -89,12 +88,12 @@ function floatCycle(previous, point, continuous, config) {
   const old = previous?.cycle || {};
   const valid = point.currentSource === 'measured' && finite(point.voltage);
   const inBand = floatVoltage(point.voltage, config);
-  const tail = valid && point.current >= 0 && point.current <= FLOAT_TAIL_A + 1e-9;
+  const tail = valid && point.current === FLOAT_TAIL_A;
   // One calibration per uninterrupted float; a registered discharge re-arms it.
-  const locked = old.rule === FLOAT_RULE && old.locked === true && !(point.current < 0);
+  const locked = old.rule === FLOAT_RULE && old.locked === true && hasFloatReference(previous, config) && !(point.current < 0);
   const qualifies = inBand && tail;
   const synchronized = qualifies && !locked;
-  const since = qualifies ? (continuous && old.rule === FLOAT_RULE ? old.since ?? point.time : point.time) : null;
+  const since = qualifies ? (continuous && locked ? old.since ?? point.time : point.time) : null;
   const missing = !valid ? ['telemetry'] : [...(!inBand ? ['voltage'] : []), ...(!tail ? ['current'] : [])];
   return {
     rule: FLOAT_RULE, locked: locked || synchronized, since,
@@ -129,12 +128,19 @@ function accountEnergy(previous, point, continuous, elapsed, ahIn, ahOut, energy
   };
 }
 
+function energyFloatAnchor(state, sample, config) {
+  if (!sample) return false;
+  if (sample.referenceCurrentA != null) return sample.referenceCurrentA === FLOAT_TAIL_A;
+  // An old Wh cycle is kept only when its own starting sample can be verified.
+  return hasFloatReference(state, config) && sample.startedAt === Date.parse(state.synchronization.at);
+}
+
 function compareEnergy(previous, point, config, cycle, elapsed, meteredEnergy, energyIn, energyOut, ahSocBeforeSync) {
   const capacityWh = config.nominalWh;
   const efficiency = config.energyChargeEfficiency;
   const old = previous?.energyComparison;
   const tracking = old?.cycle?.capacityWh === capacityWh && old.cycle.efficiency === efficiency;
-  let sample = tracking ? old.cycle : null;
+  let sample = tracking && energyFloatAnchor(previous, old.cycle, config) ? { ...old.cycle, referenceCurrentA: FLOAT_TAIL_A } : null;
   let completed = old?.completed ?? [];
   let completedCount = old?.completedCount ?? 0;
   if (sample) {
@@ -154,7 +160,7 @@ function compareEnergy(previous, point, config, cycle, elapsed, meteredEnergy, e
       completed = [{ ...sample, endedAt: point.time, ahSocBeforeSync }, ...completed].slice(0, 8);
       completedCount++;
     }
-    sample = { startedAt: point.time, capacityWh, efficiency, remainingWh: capacityWh, enteredWh: 0, deliveredWh: 0,
+    sample = { startedAt: point.time, referenceCurrentA: point.current, capacityWh, efficiency, remainingWh: capacityWh, enteredWh: 0, deliveredWh: 0,
       observedMinutes: 0, missingMinutes: 0, estimatedPowerMinutes: 0 };
   }
   return { cycle: sample, completed, completedCount };
@@ -311,9 +317,9 @@ export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now(), { hi
     batteryVoltageCompensation: state?.compensatedV == null ? null : state.compensatedV-state.voltage,
     batteryResistanceOhm: config.resistanceOhm, batteryResistanceEstimatedOhm: state?.resistance?.estimated ?? null,
     batteryResistanceSamples: state?.resistance?.samples ?? 0, batteryResistanceConfidence: state?.resistance?.confidence ?? 'insufficient',
-    batteryFloatState: stale ? 'insufficient' : state?.cycle?.phase ?? 'insufficient',
+    batteryFloatState: stale || (!historical && !anchored && ['synchronized','float-confirmed'].includes(state?.cycle?.phase)) ? 'insufficient' : state?.cycle?.phase ?? 'insufficient',
     batteryFloatMinutes: stale ? 0 : state?.cycle?.minutes ?? 0,
-    batteryFloatProgress: !stale && ['synchronized','float-confirmed'].includes(state?.cycle?.phase) ? 100 : 0,
+    batteryFloatProgress: !stale && (historical || anchored) && ['synchronized','float-confirmed'].includes(state?.cycle?.phase) ? 100 : 0,
     batteryFloatMissing: stale ? ['telemetry'] : state?.cycle?.missing ?? ['telemetry'],
     batterySocLastSynchronization: state?.synchronization ?? null,
     batterySocSynchronizationAgeMinutes: state?.synchronization ? Math.max(0,Math.floor((now-Date.parse(state.synchronization.at))/minute)) : null,
@@ -353,10 +359,11 @@ export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now(), { hi
   };
 }
 
-export function energyComparisonTelemetry(state, config = DEFAULT_SOC, now = Date.now()) {
+export function energyComparisonTelemetry(state, config = DEFAULT_SOC, now = Date.now(), { historical = false } = {}) {
   const comparison = state?.energyComparison;
   const cycle = comparison?.cycle;
-  const active = cycle?.capacityWh === config.nominalWh && cycle.efficiency === config.energyChargeEfficiency ? cycle : null;
+  const active = cycle?.capacityWh === config.nominalWh && cycle.efficiency === config.energyChargeEfficiency &&
+    (historical || energyFloatAnchor(state, cycle, config)) ? cycle : null;
   const percent = active ? 100*active.remainingWh/active.capacityWh : null;
   const stale = state?.time == null || now-state.time > config.maxGapMinutes*minute;
   const ahSoc = hasFloatReference(state, config) ? state?.soc ?? null : null;
