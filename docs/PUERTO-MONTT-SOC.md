@@ -18,7 +18,10 @@ controles de ambos sitios. El cálculo no consulta los proveedores ni envía ór
 - La primera muestra nueva y válida dentro de 27,4 ±0,05 V con corriente DC
   **medida de exactamente 0 A** sincroniza el SOC a 100 %. Una lectura de 1 A no califica. No se exige historial de
   absorción ni esperar 30 minutos. La sincronización no se repite mientras continúe
-  la flotación; la siguiente descarga registrada la rearma para un nuevo ciclo.
+  la flotación. Después de descargar, se exige evidencia de una nueva recarga:
+  dos muestras cercanas con corriente y potencia de entrada, o una transición
+  confirmada por el inversor desde carga/absorción a flotación. Un 0 A de reposo
+  no borra el saldo. El primer anclaje válido no requiere historial de recarga.
   Los anclajes previos de corriente distinta de cero se conservan en el historial,
   pero el cálculo actual espera una nueva referencia a 0 A.
 - Desde el 100 % se descuentan Ah de descarga y se suman Ah de carga con eficiencia
@@ -46,8 +49,11 @@ controles de ambos sitios. El cálculo no consulta los proveedores ni envía ór
 
 ## API y pantallas
 
-Desde v8.81.7, **Batería → Comparación por energía** guarda en paralelo un saldo por Wh.
-No se usa para el porcentaje principal ni para notificaciones o automatizaciones.
+Desde v8.81.7 se guarda un saldo por Wh; a partir de v8.81.11 se usa como porcentaje
+visible de Puerto Montt en Inicio y Monitor, cuando existe un ciclo válido.
+El balance por Ah se conserva como referencia y sigue en los campos anteriores de
+la API, respetando el contrato de las integraciones, notificaciones y automatizaciones.
+La presentación usa `batteryDisplaySoc` y `batteryDisplayEnergyAvailableWh`.
 Comienza en una muestra nueva de flotación válida con exactamente 0 A medidos. La base inicial
 es la capacidad nominal de 11.520 Wh, no una capacidad medida. La energía disponible
 se calcula por separado restando la reserva configurada (20 % inicialmente).

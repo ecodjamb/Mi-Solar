@@ -234,19 +234,24 @@ function Node({ className, icon: Icon, indicator, title, showTitle = true, value
 export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red activa',pvCountOverride,historical=false,dateLabel,liveStatus='Esperando datos',hideHeader=false,presentationMode=false,outputPriorityOverride=null,batteryBank=null,inverterProfile=null,daySolarPotentialKwh=null }: { data: Realtime; history: HistoryRow[]; today: DailyEnergy; gridLabel?:string;pvCountOverride?:1|2;historical?:boolean;dateLabel?:string;liveStatus?:string;hideHeader?:boolean;presentationMode?:boolean;outputPriorityOverride?:string|null;batteryBank?:BatteryBank|null;inverterProfile?:InverterProfile|null;daySolarPotentialKwh?:number|null }) {
   const p1 = pvPower(data, 1), p2 = pvPower(data, 2), solar = p1 + p2;
   const load = loadPower(data), rawGrid = gridPower(data), gridState=gridUsage(data), grid = effectiveGridPower(data);
-  const charge = batteryChargePower(data), discharge = batteryDischargePower(data), soc = batterySoc(data);
-  const socLabel = Number.isFinite(soc) ? `${soc.toFixed(0)}%` : '—';
+  const charge = batteryChargePower(data), discharge = batteryDischargePower(data);
   const estimatedSoc = Object.hasOwn(data, 'batterySocCalculated');
-  const remainingEnergy = typeof data.batteryRemainingWh === 'number' && Number.isFinite(data.batteryRemainingWh) && data.batteryRemainingWh >= 0
-    ? formatBatteryKwh(data.batteryRemainingWh / 1000) : null;
+  const soc = estimatedSoc && typeof data.batteryDisplaySoc === 'number' ? data.batteryDisplaySoc : batterySoc(data);
+  const socLabel = Number.isFinite(soc) ? `${estimatedSoc ? (soc === 100 ? '100' : Math.min(soc,99.99).toLocaleString('es-CL', { maximumFractionDigits: 2 })) : soc.toFixed(0)}%` : '—';
+  const remainingWh = data.batteryDisplayEnergyRemainingWh ?? data.batteryRemainingWh;
+  const availableWh = data.batteryDisplayEnergyAvailableWh ?? data.batteryAvailableWh;
+  const remainingEnergy = typeof remainingWh === 'number' && Number.isFinite(remainingWh) && remainingWh >= 0
+    ? formatBatteryKwh(remainingWh / 1000) : null;
   const bankSoc = batteryBank && firstNumberWithSource(data, ['batteryCapacity', 'batterySoc', 'soc', 'batteryPercent']).key ? soc : NaN;
   const bankEnergy = batteryBank ? bankEnergyAboveReserve(bankSoc, batteryBank.nominalKwh, batteryBank.usableKwh) : null;
   const availableEnergy = estimatedSoc
-    ? typeof data.batteryAvailableWh === 'number' && Number.isFinite(data.batteryAvailableWh) && data.batteryAvailableWh >= 0
-      ? formatBatteryKwh(data.batteryAvailableWh / 1000) : null
+    ? typeof availableWh === 'number' && Number.isFinite(availableWh) && availableWh >= 0
+      ? formatBatteryKwh(availableWh / 1000) : null
     : bankEnergy ? formatBatteryKwh(bankEnergy.availableKwh) : null;
   const batteryEnergyLabel = estimatedSoc || batteryBank ? availableEnergy ?? 'Sin dato' : undefined;
-  const color = String(data.batterySocColor || (data.batterySocWarning ? 'red' : ''));
+  const color = data.batteryDisplaySocMethod === 'wh' && Number.isFinite(soc)
+    ? soc < 10 ? 'dark-red' : soc < 30 ? 'red' : soc < 40 ? 'orange' : soc < 70 ? 'yellow' : 'green'
+    : String(data.batterySocColor || (data.batterySocWarning ? 'red' : ''));
   const socTone = ['dark-red','red','green','yellow','orange'].includes(color) ? color : '';
   const pvCount = pvCountOverride??detectPvCount(data, history);
   const batteryStatus = charge > discharge ? `Cargando ${watts(charge)}` : discharge > 0 ? `Entregando ${watts(discharge)}` : 'En espera';
@@ -282,9 +287,10 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
 
   const batteryDetails: Detail[] = [
     ...(estimatedSoc || batteryBank ? [{ label: usableBatteryEnergyLabel, value: availableEnergy ?? 'Sin dato', highlight: true }] : []),
-    { label: 'Estado de carga', value: Number.isFinite(soc) ? `${soc.toFixed(1)} %` : 'Sin estimación disponible' },
+    { label: 'Estado de carga', value: Number.isFinite(soc) ? estimatedSoc ? socLabel : `${soc.toFixed(1)} %` : 'Sin estimación disponible' },
     ...(estimatedSoc ? [
-      { label: 'Origen', value: 'Estimación Mi Solar' },
+      { label: 'Origen', value: data.batteryDisplaySocMethod === 'wh' ? 'Mi Solar · balance de energía (Wh)' : 'Mi Solar · saldo por Ah' },
+      ...(data.batteryDisplayEnergyIncomplete ? [{ label: 'Cobertura de energía', value: 'Incompleta · faltan muestras' }] : []),
       { label: 'Energía restante en el banco', value: remainingEnergy ?? 'No disponible' },
       { label: 'Voltaje promedio', value: measurement(['batteryVoltageAverage'], 2, 'V') },
       { label: 'Confianza', value: ({ high: 'Alta', medium: 'Media', low: 'Baja', insufficient: 'Datos insuficientes' })[String(data.batterySocConfidence)] || 'No disponible' },
@@ -369,7 +375,7 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
     {!hideHeader?<header className="section-head"><div><small>{historical?'Flujo histórico':'Flujo instantáneo'}</small><h2>{historical?dateLabel:'Tu sistema ahora'}</h2></div><span className={`status-dot ${liveStatus==='En línea'?'is-fresh':'is-stale'}`}>{historical?'Sin animación':liveStatus}</span></header>:null}
     <div className="simple-energy-flow">
       <Node className="simple-solar" icon={PanelsTopLeft} title={pvCount === 2 ? 'Paneles · PV1 + PV2' : 'Paneles'} value={watts(solar)} status={solarStatus} accumulated={<><span>Hoy: {kwh(today.solar)} · PV1 {kwh(today.pv1)}{pvCount === 2 ? ` · PV2 ${kwh(today.pv2)}` : ''}</span>{daySolarPotentialKwh!=null?<small>Producción prevista hoy: <b>{kwh(daySolarPotentialKwh)}</b></small>:null}</>} details={solarDetails}/>
-      <Node className={`simple-battery${presentationMode ? '' : ' is-home-battery'}${socTone ? ` soc-tone-${socTone}` : ''}`}
+      <Node className={`simple-battery${presentationMode ? '' : ' is-home-battery'}${estimatedSoc ? ' has-precise-soc' : ''}${socTone ? ` soc-tone-${socTone}` : ''}`}
         indicator={<BatterySocIcon soc={soc}/>} title="Batería" showTitle={presentationMode} value={socLabel}
         subtitle={presentationMode ? batteryEnergyLabel : undefined}
         status={data.batteryDataStale ? 'SOC desactualizado' : batteryStatus}
@@ -378,6 +384,7 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
           {!presentationMode && batteryEnergyLabel && <div className="home-battery-energy battery-reserve-highlight">
             <span className="home-battery-energy-value">{batteryEnergyLabel}</span><span>Energía útil restante</span>
           </div>}
+          {data.batteryDisplayEnergyIncomplete === true && <small>Saldo estimado · faltan muestras</small>}
           {presentationMode && batteryConsistency && batteryBank && <BatteryConsistencyBadge check={batteryConsistency} bank={batteryBank}/>}
         </>} details={batteryDetails}/>
       <article className="simple-inverter" tabIndex={0}>

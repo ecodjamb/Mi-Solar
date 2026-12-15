@@ -1160,6 +1160,7 @@
 .simple-battery.is-home-battery .simple-flow-node-main { align-items: flex-start; }
 .simple-battery.is-home-battery .soc-battery-icon { flex-shrink: 0; }
 .simple-battery.is-home-battery .simple-flow-node-main strong { font-size: clamp(25px, 3vw, 34px); font-variant-numeric: tabular-nums; }
+.monitor-mode .is-monitor-presentation .simple-battery.has-precise-soc .simple-flow-node-main strong { font-size: clamp(20px, 3.4vw, 64px); }
 .simple-battery.is-home-battery:not([class*="soc-tone-"]) .simple-flow-node-main strong { color: #44d995; }
 .simple-battery.is-home-battery .simple-flow-node-status {
   font-size: var(--home-battery-secondary);
@@ -1186,6 +1187,7 @@
 @media (max-width: 680px) {
   .simple-battery.is-home-battery { --home-battery-secondary: 10px; }
   .simple-battery.is-home-battery .simple-flow-node-main strong { font-size: clamp(20px, 5.5vw, 27px); }
+  .simple-battery.is-home-battery.has-precise-soc .simple-flow-node-main strong { font-size: clamp(17px, 4.7vw, 23px); }
 }
 .flow-details-popover.flow-details-portal dl > .battery-reserve-highlight { padding: 8px; margin-bottom: 3px; }
 .flow-details-popover .battery-reserve-highlight dd, .soc-panel .battery-reserve-highlight dd { color: #9ff2c5; font-weight: 800; }

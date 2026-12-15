@@ -1,4 +1,4 @@
-export const SOC_VERSION = '3.2.0';
+export const SOC_VERSION = '3.3.0';
 const legacyCurve = [[0,23],[5,23.8],[10,24.7],[15,25.15],[20,25.6],[30,25.85],[40,26],[50,26.1],[60,26.2],[70,26.35],[80,26.5],[90,26.7],[95,26.9],[100,27.2]];
 export const DEFAULT_SOC = Object.freeze({
   batteries: 6, series: 2, parallel: 3, individualAh: 150,
@@ -89,16 +89,26 @@ function floatCycle(previous, point, continuous, config) {
   const valid = point.currentSource === 'measured' && finite(point.voltage);
   const inBand = floatVoltage(point.voltage, config);
   const tail = valid && point.current === FLOAT_TAIL_A;
-  // One calibration per uninterrupted float; a registered discharge re-arms it.
-  const locked = old.rule === FLOAT_RULE && old.locked === true && hasFloatReference(previous, config) && !(point.current < 0);
+  const anchored = hasFloatReference(previous, config);
+  const discharging = point.current < 0 || point.power < 0;
+  const discharged = anchored && (discharging || (old.discharged ?? (old.rule === FLOAT_RULE && old.locked === false)));
+  const charging = point.current > 0 && point.power > 0;
+  const chargingSamples = discharged && charging ? (continuous ? old.chargingSamples ?? 0 : 0) + 1 : 0;
+  // A 0 A reading caused by a load turning off is not a new full-charge event.
+  const observedFloatTransition = continuous && point.stage === 'float' && ['bulk','absorption'].includes(previous.stage) && previous.power > 0;
+  const recharged = discharged && !discharging && (old.recharged === true || chargingSamples >= 2 || observedFloatTransition);
   const qualifies = inBand && tail;
-  const synchronized = qualifies && !locked;
-  const since = qualifies ? (continuous && locked ? old.since ?? point.time : point.time) : null;
+  const synchronized = qualifies && (!anchored || recharged);
+  const confirmed = qualifies && anchored && !discharged;
+  const since = synchronized ? point.time : confirmed ? (continuous ? old.since ?? point.time : point.time) : null;
   const missing = !valid ? ['telemetry'] : [...(!inBand ? ['voltage'] : []), ...(!tail ? ['current'] : [])];
+  if (qualifies && discharged && !recharged) missing.push('recharge-evidence');
   return {
-    rule: FLOAT_RULE, locked: locked || synchronized, since,
+    rule: FLOAT_RULE, locked: synchronized || (anchored && !discharged), since,
+    discharged: synchronized ? false : discharged, chargingSamples: synchronized ? 0 : chargingSamples,
+    recharged: synchronized ? false : recharged,
     synchronized, minutes: since == null ? 0 : (point.time-since)/minute,
-    phase: synchronized ? 'synchronized' : qualifies ? 'float-confirmed' : !valid ? 'insufficient'
+    phase: synchronized ? 'synchronized' : confirmed ? 'float-confirmed' : !valid ? 'insufficient'
       : point.current < -.05 ? 'discharging' : point.current > .05 ? 'charging' : point.resting ? 'rest' : 'insufficient',
     missing, evidence: qualifies ? FLOAT_RULE : null
   };
@@ -311,8 +321,14 @@ export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now(), { hi
   const warning = soc != null && soc < 30;
   const level = socLevel(soc);
   const totals = state?.accounting;
+  const energy = energyComparisonTelemetry(state, config, now, { historical });
   return {
     batterySoc: soc, batterySocCalculated: soc, batterySocVoltage: state?.estimated ?? null,
+    batteryDisplaySoc: energy.batteryEnergySoc ?? soc,
+    batteryDisplaySocMethod: energy.batteryEnergySoc != null ? 'wh' : soc != null ? 'ah' : null,
+    batteryDisplayEnergyAvailableWh: energy.batteryEnergyAvailableWh ?? available,
+    batteryDisplayEnergyRemainingWh: energy.batteryEnergyRemainingWh ?? (soc == null ? null : soc/100*config.effectiveAh*config.nominalV),
+    batteryDisplayEnergyIncomplete: energy.batteryEnergyMissingMinutes > 0,
     batterySocCompensated: state?.compensatedSoc ?? null, batteryVoltageCompensated: state?.compensatedV ?? null,
     batteryVoltageCompensation: state?.compensatedV == null ? null : state.compensatedV-state.voltage,
     batteryResistanceOhm: config.resistanceOhm, batteryResistanceEstimatedOhm: state?.resistance?.estimated ?? null,

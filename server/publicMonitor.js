@@ -10,6 +10,7 @@ const PUBLIC_REALTIME_FIELDS = [
   'acOutputActivePowerTotal', 'acOutputApparentPowerTotal', 'gridPowerInputActiveTotal', 'statusGrid',
   'batteryChargingPower', 'batteryDischargingPower', 'batteryCapacity', 'batteryVoltage', 'batteryCurrent',
   'batterySoc', 'batterySocCalculated', 'batterySocVoltage', 'batterySocWarning', 'batterySocLevel', 'batterySocColor',
+  'batteryDisplaySoc', 'batteryDisplaySocMethod', 'batteryDisplayEnergyAvailableWh', 'batteryDisplayEnergyRemainingWh', 'batteryDisplayEnergyIncomplete',
   'batteryLow', 'batteryCritical', 'batteryAutonomyMinutes',
   'batteryRemainingWh', 'batteryAvailableWh',
   'batterySocMethod', 'batterySocConfidence', 'batterySocLastUpdate', 'batteryDataStale', 'batterySocPendingCalibration',

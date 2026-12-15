@@ -39,7 +39,8 @@ const phases: Record<string,string> = {
 };
 const conditions: Record<string,string> = {
   telemetry: 'voltaje y corriente medidos y recientes', voltage: 'voltaje de flotación', current: 'corriente medida de 0 A', 'prior-charge': 'carga previa',
-  'charger-evidence': 'evidencia del cargador o energía disponible', 'new-cycle': 'un nuevo ciclo de descarga y carga'
+  'charger-evidence': 'evidencia del cargador o energía disponible', 'new-cycle': 'un nuevo ciclo de descarga y carga',
+  'recharge-evidence': 'recarga registrada desde la última descarga'
 };
 function options(points: Point[], series: [string, string][], unit: string, divisor = 1) {
   return {
@@ -83,7 +84,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
   const charts = useMemo(() => data && chartsOpen ? [
     options(data.points.map((p) => ({ ...p, sync: p.batteryCalibrationEvent === 'full' ? 100 : null,
       float: ['synchronized','float-confirmed'].includes(String(p.batteryFloatState)) ? 100 : null })),
-      [['SOC principal · Ah','batterySocCalculated'],['Estimación en prueba · Wh','batteryEnergySoc'],['Voltronic (diagnóstico)','batterySocInverter'],['Voltaje directo','batterySocVoltage'],
+      [['SOC por energía · Wh','batteryEnergySoc'],['Referencia por Ah','batterySocCalculated'],['Voltronic (diagnóstico)','batterySocInverter'],['Voltaje directo','batterySocVoltage'],
         ['Voltaje compensado','batterySocCompensated'],['Sincronización','sync'],['Flotación confirmada','float']], '%'),
     options(data.points, [['Voltaje','batteryVoltage'],['Promedio','batteryVoltageAverage'],['Compensado','batteryVoltageCompensated']], 'V'),
     options(data.points, [['Corriente DC','batteryCurrent']], 'A'),
@@ -95,7 +96,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
           : [[data.telemetry.batteryVoltageAverage,data.telemetry.batterySocVoltage]], symbolSize: 12 }] }
   ] : [], [data, chartsOpen]);
   const stats: [string, string][] = d ? [
-    ['SOC', val(d.batterySoc,'%')], ['Voltaje directo', val(d.batterySocVoltage,'%')],
+    ['SOC de Inicio y Monitor', val(d.batteryDisplaySoc,'%')], ['Voltaje directo', val(d.batterySocVoltage,'%')],
     ['SOC original (diagnóstico)', val(d.batterySocInverter,'%')], ['Diferencia Mi Solar − Voltronic', val(d.batterySocDifference,'pp')],
     ['SOC por voltaje compensado', val(d.batterySocCompensated,'%')],
     ['Estado', ({ charging: 'Cargando', discharging: 'Descargando', rest: 'Reposo', unknown: 'Desconocido' })[String(d.batteryState)] || '—'],
@@ -133,20 +134,20 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     {status && <p role="status">{status}</p>}
     {!d && !status && <p>Cargando SOC…</p>}
     {d && <section aria-label="Comparación de batería por energía">
-      <h3>Comparación por energía · En prueba</h3>
-      <p>El porcentaje principal sigue calculado en Ah. La prueba parte en flotación, usa una referencia de {val(d.batteryEnergyReferenceWh,'kWh',1000)} y acredita el {val(typeof d.batteryEnergyChargeEfficiency === 'number' ? d.batteryEnergyChargeEfficiency * 100 : null,'%')} de cada recarga. Ambos valores se pueden ajustar; no son mediciones de capacidad ni de eficiencia del banco.</p>
-      {d.batteryEnergyStatus === 'awaiting-float' && <p>Esperando la primera lectura válida de flotación para iniciar la comparación.</p>}
+      <h3>Saldo por energía desde la última flotación</h3>
+      <p>El porcentaje visible usa este saldo en Wh. Parte de {val(d.batteryEnergyReferenceWh,'kWh',1000)} y acredita el {val(typeof d.batteryEnergyChargeEfficiency === 'number' ? d.batteryEnergyChargeEfficiency * 100 : null,'%')} de cada recarga. Son referencias ajustables, no mediciones de capacidad o eficiencia.</p>
+      {d.batteryEnergyStatus === 'awaiting-float' && <p>Esperando flotación válida para iniciar el saldo por energía. Si hay un saldo por Ah, se muestra como referencia mientras tanto.</p>}
       {d.batteryEnergyStatus === 'stale' && <p>Lectura atrasada: se conserva la última estimación.</p>}
       {typeof d.batteryEnergyMissingMinutes === 'number' && d.batteryEnergyMissingMinutes > 0 &&
         <p>Estimación incompleta: {val(d.batteryEnergyMissingMinutes,'min')} sin potencia válida. No se extrapolan.</p>}
       <dl>
-        <div><dt>SOC principal · Ah</dt><dd>{val(d.batterySoc,'%')}</dd></div>
-        <div><dt>Estimación por energía · Wh</dt><dd>{val(d.batteryEnergySoc,'%')}</dd></div>
-        <div><dt>Diferencia · energía menos SOC principal</dt><dd>{val(d.batteryEnergyDifferencePp,'pp')}</dd></div>
+        <div><dt>SOC por energía · Wh</dt><dd>{val(d.batteryEnergySoc,'%')}</dd></div>
+        <div><dt>Referencia por Ah</dt><dd>{val(d.batterySoc,'%')}</dd></div>
+        <div><dt>Diferencia · Wh menos Ah</dt><dd>{val(d.batteryEnergyDifferencePp,'pp')}</dd></div>
         <div><dt>Energía restante estimada por Wh</dt><dd>{val(d.batteryEnergyRemainingWh,'kWh',1000)}</dd></div>
         <div><dt>Disponible sobre la reserva · estimación por Wh</dt><dd>{val(d.batteryEnergyAvailableWh,'kWh',1000)}</dd></div>
-        <div><dt>Desde la flotación · descargada / recargada</dt><dd>{val(d.batteryEnergyDeliveredWh,'kWh',1000)} / {val(d.batteryEnergyEnteredWh,'kWh',1000)}</dd></div>
-        <div><dt>Inicio de la comparación</dt><dd>{when(d.batteryEnergySince)}</dd></div>
+        <div><dt>Desde la flotación · descargada / recargada</dt><dd>{val(d.batteryEnergyDeliveredWh,'Wh')} / {val(d.batteryEnergyEnteredWh,'Wh')}</dd></div>
+        <div><dt>Inicio del ciclo</dt><dd>{when(d.batteryEnergySince)}</dd></div>
         <div><dt>Tiempo con potencia estimada</dt><dd>{val(d.batteryEnergyEstimatedPowerMinutes,'min')}</dd></div>
         <div><dt>Ciclos registrados de flotación a flotación</dt><dd>{val(d.batteryEnergyCompletedCount)}</dd></div>
       </dl>
@@ -159,7 +160,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     </section>}
     {d && <dl>{stats.map(([label, value], index) => <div key={label} className={label === usableBatteryEnergyLabel ? 'battery-reserve-highlight' : index < 2 && d.batterySocWarning ? 'soc-tone-red' : ''}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
     {d && <div><strong>Regla de sincronización al 100 %</strong>
-      <p>Flotación a {val(data?.settings.floatV,'V')} (±{val(data?.settings.floatToleranceV,'V')}) y corriente medida de exactamente 0 A. Después el SOC principal sigue el balance de amperios-hora y la comparación sigue los Wh.</p>
+      <p>Flotación a {val(data?.settings.floatV,'V')} (±{val(data?.settings.floatToleranceV,'V')}) y exactamente 0 A medidos. Después de descargar, un 0 A aislado no reinicia el saldo: tiene que haberse registrado una recarga.</p>
       {Array.isArray(d.batteryFloatMissing) && d.batteryFloatMissing.length > 0 &&
         <p>Por confirmar: {d.batteryFloatMissing.map((condition) => conditions[String(condition)]).filter(Boolean).join(', ')}.</p>}
     </div>}

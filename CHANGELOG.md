@@ -1,3 +1,7 @@
+# Mi Solar v8.81.11
+
+- Puerto Montt muestra el saldo por Wh en el flujo y no borra la descarga al detectar un 0 A sin recarga previa. Los huecos de datos se marcan en el saldo.
+
 # Mi Solar v8.81.10
 
 - Inicio muestra la energía útil en un renglón compacto junto a los acumulados de batería y conserva el diagnóstico en Detalles.
