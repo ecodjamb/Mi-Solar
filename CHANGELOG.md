@@ -1,3 +1,7 @@
+# Mi Solar v8.81.10
+
+- Inicio muestra la energía útil en un renglón compacto junto a los acumulados de batería y conserva el diagnóstico en Detalles.
+
 # Mi Solar v8.81.9
 
 - Puerto Montt exige exactamente 0 A medidos al voltaje de flotación para fijar el 100 %, sin cambiar los balances por Ah y Wh.
