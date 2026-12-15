@@ -61,8 +61,20 @@ se calcula por separado restando la reserva configurada (20 % inicialmente).
 Entre muestras se integra la potencia DC en cada dirección con el tiempo real.
 Se descuenta la descarga y se acredita la recarga con un factor inicial provisional
 de 0,95, independiente del 0,99 que se aplica a los Ah. No se contabiliza el consumo
-AC de la casa una segunda vez. Los huecos conservan el último saldo con un aviso y
-los tramos con potencia derivada se identifican. Si cambia la capacidad de referencia
+AC de la casa una segunda vez. Los tramos con potencia derivada se identifican.
+A partir de v8.81.12 los cortes descuentan descarga estimada, separada del registro
+medido y sin acreditar recarga. Para un corte cerrado de hasta 30 minutos con
+descarga en ambos extremos se usa la media de ambos, multiplicada por 1,30.
+Para un corte abierto, más largo o con cambio de signo, se usa el mayor entre
+la descarga reciente, la del extremo conocido y el percentil 90 de las medias
+horarias observadas en un horario comparable de Chile (día: 08:00–20:00; noche:
+20:00–08:00). Con menos de cuatro horas comparables se usa como referencia
+200 W ajustables, también antes del +30 %. La estimación provisional se reemplaza
+al reanudarse la señal y no se suma dos veces. No reconstruye huecos ya
+cerrados por versiones anteriores. El margen no garantiza un mínimo real.
+El campo `batteryFloatBaseAt` muestra la última sincronización válida a 0 A,
+en hora de Chile en Inicio y Monitor, sin avanzar por muestras repetidas de flotación.
+Si cambia la capacidad de referencia
 o el factor de Wh, la comparación espera una nueva flotación para iniciar la serie
 con esos parámetros. El histórico conserva hasta ocho cierres recientes de flotación
 a flotación para comparar ambos métodos antes de considerar un cambio del principal.

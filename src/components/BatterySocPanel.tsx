@@ -21,7 +21,8 @@ const labels: Record<string, string> = {
   resistanceOhm: 'Resistencia equivalente experimental (Ω)', restA: 'Corriente máxima de reposo (A)',
   restMinutes: 'Reposo mínimo (min)', averageMinutes: 'Promedio de voltaje (min)', efficiency: 'Eficiencia en Ah (0,99 = 99 %)',
   energyChargeEfficiency: 'Recuperación de recarga en Wh (0,95 = 95 %)',
-  low: 'Alerta baja (%)', reserve: 'Reserva (%)', critical: 'Alerta crítica (%)', maxGapMinutes: 'Intervalo máximo integrable (min)'
+  low: 'Alerta baja (%)', reserve: 'Reserva (%)', critical: 'Alerta crítica (%)', maxGapMinutes: 'Intervalo máximo integrable (min)',
+  gapFallbackW: 'Potencia de referencia sin historial (W, antes del +30 %)'
 };
 const methods: Record<string, string> = {
   'awaiting-float': 'Esperando flotación para fijar la base al 100 %',
@@ -118,7 +119,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     ['Autonomía hasta reserva, instantánea / 15 min / 60 min', [d.batteryAutonomyMinutes,d.batteryAutonomy15Minutes,d.batteryAutonomy60Minutes].map(autonomy).join(' / ')],
     ['Última calibración', when(d.batterySocLastCalibration)], ['Tiempo desde calibración', val(d.batterySocCalibrationAgeMinutes,'min')],
     ['Última corrección en reposo', when(d.batterySocRestCorrection)],
-    ['Última sincronización automática', when(synchronization?.at)],
+    ['Última flotación base', when(d.batteryFloatBaseAt)],
     ['Tiempo desde sincronización', val(d.batterySocSynchronizationAgeMinutes,'min')],
     ['Voltaje / corriente al sincronizar', `${val(synchronization?.voltage,'V')} / ${val(synchronization?.current,'A')}`],
     ['Sincronizaciones automáticas', val(d.batterySocSynchronizationCount)],
@@ -137,9 +138,10 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
       <h3>Saldo por energía desde la última flotación</h3>
       <p>El porcentaje visible usa este saldo en Wh. Parte de {val(d.batteryEnergyReferenceWh,'kWh',1000)} y acredita el {val(typeof d.batteryEnergyChargeEfficiency === 'number' ? d.batteryEnergyChargeEfficiency * 100 : null,'%')} de cada recarga. Son referencias ajustables, no mediciones de capacidad o eficiencia.</p>
       {d.batteryEnergyStatus === 'awaiting-float' && <p>Esperando flotación válida para iniciar el saldo por energía. Si hay un saldo por Ah, se muestra como referencia mientras tanto.</p>}
-      {d.batteryEnergyStatus === 'stale' && <p>Lectura atrasada: se conserva la última estimación.</p>}
-      {typeof d.batteryEnergyMissingMinutes === 'number' && d.batteryEnergyMissingMinutes > 0 &&
-        <p>Estimación incompleta: {val(d.batteryEnergyMissingMinutes,'min')} sin potencia válida. No se extrapolan.</p>}
+      {d.batteryEnergyGapProvisional === true && <p>Sin potencia reciente: se descuenta una estimación provisional con un margen del 30 % y no se acredita recarga.</p>}
+      {d.batteryEnergyStatus === 'stale' && d.batteryEnergyGapProvisional !== true && <p>Lectura atrasada: se conserva el último saldo disponible.</p>}
+      {typeof d.batteryEnergyGapUnfilledMinutes === 'number' && d.batteryEnergyGapUnfilledMinutes > 0 &&
+        <p>El ciclo conserva {val(d.batteryEnergyGapUnfilledMinutes,'min')} de huecos anteriores sin reconstruir.</p>}
       <dl>
         <div><dt>SOC por energía · Wh</dt><dd>{val(d.batteryEnergySoc,'%')}</dd></div>
         <div><dt>Referencia por Ah</dt><dd>{val(d.batterySoc,'%')}</dd></div>
@@ -147,7 +149,9 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
         <div><dt>Energía restante estimada por Wh</dt><dd>{val(d.batteryEnergyRemainingWh,'kWh',1000)}</dd></div>
         <div><dt>Disponible sobre la reserva · estimación por Wh</dt><dd>{val(d.batteryEnergyAvailableWh,'kWh',1000)}</dd></div>
         <div><dt>Desde la flotación · descargada / recargada</dt><dd>{val(d.batteryEnergyDeliveredWh,'Wh')} / {val(d.batteryEnergyEnteredWh,'Wh')}</dd></div>
-        <div><dt>Inicio del ciclo</dt><dd>{when(d.batteryEnergySince)}</dd></div>
+        <div><dt>Descarga estimada por cortes</dt><dd>{val(d.batteryEnergyGapEstimatedWh,'Wh')} · {val(d.batteryEnergyGapFilledMinutes,'min')}</dd></div>
+        {d.batteryEnergyGapProvisional === true && <div><dt>Autonomía estimada hasta la reserva</dt><dd>{autonomy(d.batteryEnergyGapAutonomyMinutes)}</dd></div>}
+        <div><dt>Última flotación base</dt><dd>{when(d.batteryFloatBaseAt)}</dd></div>
         <div><dt>Tiempo con potencia estimada</dt><dd>{val(d.batteryEnergyEstimatedPowerMinutes,'min')}</dd></div>
         <div><dt>Ciclos registrados de flotación a flotación</dt><dd>{val(d.batteryEnergyCompletedCount)}</dd></div>
       </dl>

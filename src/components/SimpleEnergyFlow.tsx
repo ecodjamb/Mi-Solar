@@ -24,6 +24,7 @@ import {
 import { usableBatteryEnergyLabel, formatBatteryKwh, bankEnergyAboveReserve } from '../utils/batteryEnergy';
 
 type Detail = { label: string; value: string; highlight?: boolean };
+const floatBaseFormat = new Intl.DateTimeFormat('es-CL', { timeZone: 'America/Santiago', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 export type BatteryBank = { model: string; units: number; nominalKwh: number; usableKwh: number };
 export type InverterProfile = {
   model: string;
@@ -236,6 +237,11 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
   const load = loadPower(data), rawGrid = gridPower(data), gridState=gridUsage(data), grid = effectiveGridPower(data);
   const charge = batteryChargePower(data), discharge = batteryDischargePower(data);
   const estimatedSoc = Object.hasOwn(data, 'batterySocCalculated');
+  const floatBaseTime = estimatedSoc && typeof data.batteryFloatBaseAt === 'string' ? Date.parse(data.batteryFloatBaseAt) : NaN;
+  const floatBaseLabel = Number.isFinite(floatBaseTime) ? floatBaseFormat.format(floatBaseTime) : 'Pendiente';
+  const batteryCoverage = data.batteryDisplayGapProvisional === true ? 'Estimación provisional · sin señal'
+    : typeof data.batteryDisplayGapEstimatedWh === 'number' && data.batteryDisplayGapEstimatedWh > 0 ? 'Saldo estimado · margen por cortes'
+      : 'Saldo estimado · faltan muestras';
   const soc = estimatedSoc && typeof data.batteryDisplaySoc === 'number' ? data.batteryDisplaySoc : batterySoc(data);
   const socLabel = Number.isFinite(soc) ? `${estimatedSoc ? (soc === 100 ? '100' : Math.min(soc,99.99).toLocaleString('es-CL', { maximumFractionDigits: 2 })) : soc.toFixed(0)}%` : '—';
   const remainingWh = data.batteryDisplayEnergyRemainingWh ?? data.batteryRemainingWh;
@@ -290,7 +296,8 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
     { label: 'Estado de carga', value: Number.isFinite(soc) ? estimatedSoc ? socLabel : `${soc.toFixed(1)} %` : 'Sin estimación disponible' },
     ...(estimatedSoc ? [
       { label: 'Origen', value: data.batteryDisplaySocMethod === 'wh' ? 'Mi Solar · balance de energía (Wh)' : 'Mi Solar · saldo por Ah' },
-      ...(data.batteryDisplayEnergyIncomplete ? [{ label: 'Cobertura de energía', value: 'Incompleta · faltan muestras' }] : []),
+      { label: 'Última flotación base', value: floatBaseLabel },
+      ...(data.batteryDisplayEnergyIncomplete ? [{ label: 'Cobertura de energía', value: batteryCoverage }] : []),
       { label: 'Energía restante en el banco', value: remainingEnergy ?? 'No disponible' },
       { label: 'Voltaje promedio', value: measurement(['batteryVoltageAverage'], 2, 'V') },
       { label: 'Confianza', value: ({ high: 'Alta', medium: 'Media', low: 'Baja', insufficient: 'Datos insuficientes' })[String(data.batterySocConfidence)] || 'No disponible' },
@@ -384,7 +391,8 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
           {!presentationMode && batteryEnergyLabel && <div className="home-battery-energy battery-reserve-highlight">
             <span className="home-battery-energy-value">{batteryEnergyLabel}</span><span>Energía útil restante</span>
           </div>}
-          {data.batteryDisplayEnergyIncomplete === true && <small>Saldo estimado · faltan muestras</small>}
+          {estimatedSoc && <small>Última flotación base · {floatBaseLabel}</small>}
+          {data.batteryDisplayEnergyIncomplete === true && <small>{batteryCoverage}</small>}
           {presentationMode && batteryConsistency && batteryBank && <BatteryConsistencyBadge check={batteryConsistency} bank={batteryBank}/>}
         </>} details={batteryDetails}/>
       <article className="simple-inverter" tabIndex={0}>

@@ -1,3 +1,7 @@
+# Mi Solar v8.81.12
+
+- Puerto Montt descuenta una estimación conservadora en los cortes de telemetría (+30 %), sin acreditar recarga ni duplicar muestras. Inicio y Monitor muestran la última flotación que fijó el 100 %.
+
 # Mi Solar v8.81.11
 
 - Puerto Montt muestra el saldo por Wh en el flujo y no borra la descarga al detectar un 0 A sin recarga previa. Los huecos de datos se marcan en el saldo.

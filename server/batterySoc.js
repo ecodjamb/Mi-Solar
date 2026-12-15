@@ -1,4 +1,4 @@
-export const SOC_VERSION = '3.3.0';
+export const SOC_VERSION = '3.4.0';
 const legacyCurve = [[0,23],[5,23.8],[10,24.7],[15,25.15],[20,25.6],[30,25.85],[40,26],[50,26.1],[60,26.2],[70,26.35],[80,26.5],[90,26.7],[95,26.9],[100,27.2]];
 export const DEFAULT_SOC = Object.freeze({
   batteries: 6, series: 2, parallel: 3, individualAh: 150,
@@ -6,7 +6,7 @@ export const DEFAULT_SOC = Object.freeze({
   floatV: 27.4, absorptionV: 28.8, fullV: 28.6, taperA: 9, fullMinutes: 30,
   floatToleranceV: .05, resistanceOhm: .005, compensatedCorrection: false,
   restA: 4.5, restMinutes: 60, averageMinutes: 5, efficiency: .99, energyChargeEfficiency: .95,
-  low: 25, reserve: 20, critical: 10, maxGapMinutes: 16,
+  low: 25, reserve: 20, critical: 10, maxGapMinutes: 16, gapFallbackW: 200,
   curve: [[0,20],[5,23],[10,24.1],[15,24.9],[20,25.65],[30,25.85],[40,26],[50,26.1],[60,26.2],[70,26.35],[80,26.55],[90,26.7],[95,26.8],[100,27.2]]
 });
 
@@ -15,7 +15,7 @@ export const SOC_LIMITS = {
   nominalAh: [1,50000], effectiveAh: [1,50000], nominalV: [20,32], nominalWh: [20,1600000],
   floatV: [20,32], absorptionV: [20,32], fullV: [20,32], taperA: [.1,100],
   fullMinutes: [1,120], floatToleranceV: [.02,.4], resistanceOhm: [.0001,.03], restA: [.01,20], restMinutes: [5,720], averageMinutes: [1,60],
-  efficiency: [.5,1], energyChargeEfficiency: [.5,1], low: [0,100], reserve: [0,100], critical: [0,100], maxGapMinutes: [1,60]
+  efficiency: [.5,1], energyChargeEfficiency: [.5,1], low: [0,100], reserve: [0,100], critical: [0,100], maxGapMinutes: [1,60], gapFallbackW: [1,4000]
 };
 
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -145,35 +145,86 @@ function energyFloatAnchor(state, sample, config) {
   return hasFloatReference(state, config) && sample.startedAt === Date.parse(state.synchronization.at);
 }
 
+const GAP_MARGIN = 1.30;
+const hour = 60 * minute;
+const profileWindow = 7 * 24 * hour;
+const localHour = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'America/Santiago' });
+const nighttime = (time) => {
+  const h = Number(localHour.format(time));
+  return h >= 20 || h < 8;
+};
+
+function updateDischargeProfile(profile, point) {
+  if (!(point.power < 0) || point.powerEstimated) return profile;
+  const bucket = Math.floor(point.time/hour)*hour;
+  const recent = profile.filter(([time]) => time >= bucket-profileWindow).slice(-47);
+  const last = recent.at(-1);
+  if (last?.[0] === bucket) recent[recent.length-1] = [bucket,last[1]-point.power,last[2]+1];
+  else recent.push([bucket,-point.power,1]);
+  return recent;
+}
+
+function lastPower(state) {
+  if (finite(state?.power) && finite(state?.time)) return { time: state.time, power: state.power };
+  return state?.energyComparison?.lastValidPower ?? null;
+}
+
+function estimateGap(start, end, profile, lastDischarge, config, closed) {
+  const minutes = (end.time-start.time)/minute;
+  let watts;
+  if (closed && minutes <= 30 && start.power < 0 && end.power < 0) {
+    watts = (-start.power-end.power)/2;
+  } else {
+    const both = end.time-start.time >= 8*hour || nighttime(start.time) !== nighttime(end.time);
+    const candidates = profile.filter(([time]) => time >= end.time-profileWindow && (both || nighttime(time) === nighttime(end.time)))
+      .map(([,sum,count]) => sum/count).sort((a,b) => a-b);
+    const high = candidates.length >= 4 ? candidates[Math.ceil(candidates.length*.90)-1] : config.gapFallbackW ?? DEFAULT_SOC.gapFallbackW;
+    const recentDischargeW = lastDischarge?.time >= end.time-profileWindow ? lastDischarge.watts : 0;
+    watts = Math.max(0,-start.power,-(end.power ?? 0),recentDischargeW,high);
+  }
+  return { minutes, watts: watts*GAP_MARGIN, wh: watts*GAP_MARGIN*minutes/60 };
+}
+
 function compareEnergy(previous, point, config, cycle, elapsed, meteredEnergy, energyIn, energyOut, ahSocBeforeSync) {
   const capacityWh = config.nominalWh;
   const efficiency = config.energyChargeEfficiency;
   const old = previous?.energyComparison;
+  const profile = old?.dischargeProfile ?? [];
+  const prior = lastPower(previous);
   const tracking = old?.cycle?.capacityWh === capacityWh && old.cycle.efficiency === efficiency;
   let sample = tracking && energyFloatAnchor(previous, old.cycle, config) ? { ...old.cycle, referenceCurrentA: FLOAT_TAIL_A } : null;
   let completed = old?.completed ?? [];
   let completedCount = old?.completedCount ?? 0;
   if (sample) {
+    // An unfinished outage is settled only on the next valid power reading.
+    const gap = !meteredEnergy && prior && prior.time >= sample.startedAt && finite(point.power)
+      ? estimateGap(prior, point, profile, old?.lastDischarge, config, true) : null;
     const chargedWh = energyIn * efficiency;
     // Respect the order of charge and discharge when power reverses in an interval.
     const remainingWh = previous.power > 0
       ? clamp(Math.min(capacityWh, sample.remainingWh + chargedWh)-energyOut, 0, capacityWh)
       : clamp(Math.max(0, sample.remainingWh-energyOut)+chargedWh, 0, capacityWh);
-    sample = { ...sample, remainingWh, enteredWh: sample.enteredWh+energyIn, deliveredWh: sample.deliveredWh+energyOut,
+    sample = { ...sample, remainingWh: Math.max(0,remainingWh-(gap?.wh ?? 0)),
+      enteredWh: sample.enteredWh+energyIn, deliveredWh: sample.deliveredWh+energyOut,
       observedMinutes: sample.observedMinutes+(meteredEnergy ? elapsed : 0),
-      missingMinutes: sample.missingMinutes+(meteredEnergy ? 0 : elapsed),
+      missingMinutes: sample.missingMinutes+(gap?.minutes ?? 0),
+      gapEstimatedWh: (sample.gapEstimatedWh ?? 0)+(gap?.wh ?? 0),
+      gapFilledMinutes: (sample.gapFilledMinutes ?? 0)+(gap?.minutes ?? 0),
       estimatedPowerMinutes: sample.estimatedPowerMinutes+(meteredEnergy && (previous.powerEstimated || point.powerEstimated) ? elapsed : 0) };
   }
   const inFloat = cycle.phase === 'synchronized' || cycle.phase === 'float-confirmed';
   if (inFloat && (!sample || cycle.synchronized)) {
-    if (sample?.deliveredWh > 0) {
+    if (sample && (sample.deliveredWh > 0 || sample.gapEstimatedWh > 0)) {
       completed = [{ ...sample, endedAt: point.time, ahSocBeforeSync }, ...completed].slice(0, 8);
       completedCount++;
     }
     sample = { startedAt: point.time, referenceCurrentA: point.current, capacityWh, efficiency, remainingWh: capacityWh, enteredWh: 0, deliveredWh: 0,
-      observedMinutes: 0, missingMinutes: 0, estimatedPowerMinutes: 0 };
+      observedMinutes: 0, missingMinutes: 0, estimatedPowerMinutes: 0, gapEstimatedWh: 0, gapFilledMinutes: 0 };
   }
-  return { cycle: sample, completed, completedCount };
+  return { cycle: sample, completed, completedCount, dischargeProfile: updateDischargeProfile(profile,point),
+    lastValidPower: finite(point.power) ? { time: point.time, power: point.power } : prior,
+    lastDischarge: point.power < 0 ? { time: point.time, watts: -point.power }
+      : old?.lastDischarge?.time >= point.time-profileWindow ? old.lastDischarge : null };
 }
 
 function resistanceEstimate(previous, point) {
@@ -329,6 +380,9 @@ export function socTelemetry(state, config = DEFAULT_SOC, now = Date.now(), { hi
     batteryDisplayEnergyAvailableWh: energy.batteryEnergyAvailableWh ?? available,
     batteryDisplayEnergyRemainingWh: energy.batteryEnergyRemainingWh ?? (soc == null ? null : soc/100*config.effectiveAh*config.nominalV),
     batteryDisplayEnergyIncomplete: energy.batteryEnergyMissingMinutes > 0,
+    batteryDisplayGapEstimatedWh: energy.batteryEnergyGapEstimatedWh,
+    batteryDisplayGapProvisional: energy.batteryEnergyGapProvisional,
+    batteryFloatBaseAt: anchored && Number.isFinite(Date.parse(state.synchronization.at)) ? state.synchronization.at : null,
     batterySocCompensated: state?.compensatedSoc ?? null, batteryVoltageCompensated: state?.compensatedV ?? null,
     batteryVoltageCompensation: state?.compensatedV == null ? null : state.compensatedV-state.voltage,
     batteryResistanceOhm: config.resistanceOhm, batteryResistanceEstimatedOhm: state?.resistance?.estimated ?? null,
@@ -380,23 +434,34 @@ export function energyComparisonTelemetry(state, config = DEFAULT_SOC, now = Dat
   const cycle = comparison?.cycle;
   const active = cycle?.capacityWh === config.nominalWh && cycle.efficiency === config.energyChargeEfficiency &&
     (historical || energyFloatAnchor(state, cycle, config)) ? cycle : null;
-  const percent = active ? 100*active.remainingWh/active.capacityWh : null;
+  const prior = lastPower(state);
+  const open = !historical && active && prior && prior.time >= active.startedAt && now-prior.time > config.maxGapMinutes*minute
+    ? estimateGap(prior,{ time: now },comparison.dischargeProfile ?? [],comparison.lastDischarge,config,false) : null;
+  const remaining = active ? Math.max(0,active.remainingWh-(open?.wh ?? 0)) : null;
+  const available = active ? Math.max(0,remaining-active.capacityWh*config.reserve/100) : null;
+  const missing = active ? active.missingMinutes+(open?.minutes ?? 0) : null;
+  const percent = active ? 100*remaining/active.capacityWh : null;
   const stale = state?.time == null || now-state.time > config.maxGapMinutes*minute;
   const ahSoc = hasFloatReference(state, config) ? state?.soc ?? null : null;
   return {
     batteryEnergySoc: percent,
     batteryEnergyDifferencePp: percent == null || ahSoc == null ? null : percent-ahSoc,
-    batteryEnergyRemainingWh: active?.remainingWh ?? null,
-    batteryEnergyAvailableWh: active ? Math.max(0,active.remainingWh-active.capacityWh*config.reserve/100) : null,
+    batteryEnergyRemainingWh: remaining,
+    batteryEnergyAvailableWh: available,
     batteryEnergyReferenceWh: config.nominalWh,
     batteryEnergyChargeEfficiency: config.energyChargeEfficiency,
     batteryEnergySince: active ? new Date(active.startedAt).toISOString() : null,
     batteryEnergyEnteredWh: active?.enteredWh ?? null,
     batteryEnergyDeliveredWh: active?.deliveredWh ?? null,
     batteryEnergyObservedMinutes: active?.observedMinutes ?? null,
-    batteryEnergyMissingMinutes: active?.missingMinutes ?? null,
+    batteryEnergyMissingMinutes: missing,
+    batteryEnergyGapEstimatedWh: active ? (active.gapEstimatedWh ?? 0)+(open?.wh ?? 0) : null,
+    batteryEnergyGapFilledMinutes: active ? (active.gapFilledMinutes ?? 0)+(open?.minutes ?? 0) : null,
+    batteryEnergyGapUnfilledMinutes: active ? Math.max(0,active.missingMinutes-(active.gapFilledMinutes ?? 0)) : null,
+    batteryEnergyGapProvisional: Boolean(open),
+    batteryEnergyGapAutonomyMinutes: open ? Math.floor(available/open.watts*60) : null,
     batteryEnergyEstimatedPowerMinutes: active?.estimatedPowerMinutes ?? null,
-    batteryEnergyStatus: !active ? 'awaiting-float' : stale ? 'stale' : active.missingMinutes > 0 ? 'incomplete' : 'tracking',
+    batteryEnergyStatus: !active ? 'awaiting-float' : stale || open ? 'stale' : missing > 0 ? 'incomplete' : 'tracking',
     batteryEnergyCompletedCount: comparison?.completedCount ?? 0
   };
 }
