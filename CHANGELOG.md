@@ -1,3 +1,7 @@
+# Mi Solar v8.81.13
+
+- Monitor 1 recibe el SOC por Wh de Puerto Montt por la API pública existente, sin cambiar el firmware, las API privadas ni El Arrayán.
+
 # Mi Solar v8.81.12
 
 - Puerto Montt descuenta una estimación conservadora en los cortes de telemetría (+30 %), sin acreditar recarga ni duplicar muestras. Inicio y Monitor muestran la última flotación que fijó el 100 %.

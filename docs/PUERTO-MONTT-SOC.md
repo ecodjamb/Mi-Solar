@@ -92,12 +92,14 @@ a flotación para comparar ambos métodos antes de considerar un cambio del prin
 - `batteryAccountingSince` y los campos `batteryTotal*Wh` / `batteryTotal*Ah`
   incluyen el registro acumulado en el detalle autenticado y no amplían la API pública.
   No se reinician al sincronizar ni rellenan huecos de medición.
-- El monitor y ESP32 pueden usar `GET /api/public/monitor`: seleccionar la entrada
-  con `key === "site:3"` y leer `realtime.batteryCapacity`,
-  `realtime.batterySocColor`, `realtime.batteryDataStale` y
-  `realtime.batterySocLastUpdate`. Para `null` o campo ausente, mostrar «—». No
-  interpretar `null` como 0 %. El repositorio no contiene firmware ESP32; los
-  equipos que lean directamente del inversor requieren ajustar su cliente.
+- Monitor 1 (ESP32) usa `GET /api/public/monitor`. Desde v8.81.13, para
+  `key === "site:3"`, los campos compatibles `realtime.batteryCapacity`,
+  `realtime.batterySocCalculated` y `realtime.batterySoc` sirven el valor Wh
+  de `batteryDisplaySoc` o `null` si aún no existe un ciclo Wh válido. No
+  recurren al valor por Ah ni al del inversor. La antigüedad se indica por
+  separado en `realtime.batteryDataStale` y `realtime.batterySocLastUpdate`.
+  Para `null` o campo ausente, mostrar «—», no 0 %. No requiere actualizar
+  el firmware que ya consulte esta API. Las API privadas no cambian.
 - El SOC Voltronic y su diferencia quedan disponibles en el detalle y los
   gráficos técnicos bajo sesión autenticada, además de conservarse en la
   telemetría permanente. Inicio, Monitor y ESP32 usan SOC Mi Solar como valor principal.

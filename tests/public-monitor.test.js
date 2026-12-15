@@ -54,6 +54,20 @@ assert.equal('canonical' in realtime,false);
 assert.equal('password' in realtime,false);
 assert.equal('token' in realtime,false);
 
+const checkMonitor1Soc = (display, method, expected, stale = false) => {
+  const result = sanitizeMonitorRealtime({ battery: { soc: 74 }, misolar_soc: {
+    batterySoc: 74, batterySocCalculated: 74, batteryDisplaySoc: display, batteryDisplaySocMethod: method,
+    batteryDataStale: stale
+  } });
+  for (const field of ['batteryCapacity','batterySoc','batterySocCalculated']) assert.equal(result[field],expected,field);
+  assert.equal(result.batteryDataStale,stale);
+};
+checkMonitor1Soc(61.25,'wh',61.25);
+checkMonitor1Soc(0,'wh',0);
+checkMonitor1Soc(42,'wh',42,true); // retain the conservative value with its separate freshness flag
+checkMonitor1Soc(74,'ah',null); // don't silently fall back to the earlier calculation
+checkMonitor1Soc(null,'wh',null);
+
 const history=sanitizeMonitorHistory({currentTime:'2026-11-16T15:00:00.000Z',pvInputPower1:1000,aggregateHours:1,secret:'no-publicar'});
 assert.equal(history.pvInputPower1,1000);
 assert.equal('secret' in history,false);

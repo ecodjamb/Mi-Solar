@@ -43,9 +43,12 @@ function pickPublicFields(source, fields) {
 
 export function sanitizeMonitorRealtime(canonical) {
   const row = pickPublicFields(canonicalToLegacy(canonical || {}), PUBLIC_REALTIME_FIELDS);
-  return canonical?.misolar_soc && row.batterySocCalculated == null
-    ? { ...row, batteryCapacity: null, batterySoc: null, batterySocCalculated: null }
-    : row;
+  if (!canonical?.misolar_soc) return row;
+  // Monitor 1 firmware reads batteryCapacity; some builds read batterySocCalculated.
+  // Keep those names but publish only the Puerto Montt Wh model on this public feed.
+  const soc = row.batteryDisplaySocMethod === 'wh' && Number.isFinite(row.batteryDisplaySoc)
+    ? row.batteryDisplaySoc : null;
+  return { ...row, batteryCapacity: soc, batterySoc: soc, batterySocCalculated: soc };
 }
 
 export function sanitizeMonitorHistory(row) {
