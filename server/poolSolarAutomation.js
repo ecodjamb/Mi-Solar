@@ -165,7 +165,7 @@ export async function getPoolSolarAutomation(siteId){
   const result=await db('get',{site_id:Number(siteId)})||{config:null,state:null,events:[]};
   if(result.config){
     const pushPreferences={...POOL_PUSH_DEFAULTS,...(result.config.push_preferences||{})};
-    result.config={...result.config,control_mode:poolControlMode(result.config,result.state),water_control_mode:poolWaterControlMode(result.config),push_preferences:pushPreferences,sunset_shutdown_offset_minutes:Number(pushPreferences.sunset_shutdown_offset_minutes??120)};
+    result.config={...result.config,telemetry_provider:'isolar',control_mode:poolControlMode(result.config,result.state),water_control_mode:poolWaterControlMode(result.config),push_preferences:pushPreferences,sunset_shutdown_offset_minutes:Number(pushPreferences.sunset_shutdown_offset_minutes??120)};
   }
   return result;
 }
@@ -180,7 +180,7 @@ export async function savePoolSolarAutomation(session,siteId,input){
   if(input.enabled&&(!a1||!a2)){const error=new Error('Selecciona A1 y A2 antes de activar la automatización.');error.status=400;throw error}
   if(a1&&a2&&a1.id===a2.id){const error=new Error('A1 y A2 deben ser dispositivos distintos.');error.status=400;throw error}
   const sunsetOffset=Number(input.sunset_shutdown_offset_minutes??120);
-  const mode=poolControlMode(input,existing?.state),payload={...POOL_DEFAULTS,...input,control_mode:mode,enabled:mode==='automatic',push_preferences:{...POOL_PUSH_DEFAULTS,...(input.push_preferences||{}),sunset_shutdown_offset_minutes:sunsetOffset},site_id:Number(siteId),a1_device_id:a1?.id||null,a1_device_name:a1?.name||null,a1_function_code:a1?.code||null,a2_device_id:a2?.id||null,a2_device_name:a2?.name||null,a2_function_code:a2?.code||null,actor_user_id:session?.user?.id||null};
+  const mode=poolControlMode(input,existing?.state),payload={...POOL_DEFAULTS,...input,telemetry_provider:'isolar',control_mode:mode,enabled:mode==='automatic',push_preferences:{...POOL_PUSH_DEFAULTS,...(input.push_preferences||{}),sunset_shutdown_offset_minutes:sunsetOffset},site_id:Number(siteId),a1_device_id:a1?.id||null,a1_device_name:a1?.name||null,a1_function_code:a1?.code||null,a2_device_id:a2?.id||null,a2_device_name:a2?.name||null,a2_function_code:a2?.code||null,actor_user_id:session?.user?.id||null};
   for(const key of Object.keys(POOL_DEFAULTS).filter(key=>typeof POOL_DEFAULTS[key]==='number'))payload[key]=Number(payload[key]);
   return await db('save_config',payload);
 }
@@ -202,8 +202,8 @@ async function runOne(config){
     // app. Si Inicio o el cron ya iniciaron el ciclo de este minuto, reutiliza
     // la muestra respaldada sin abrir otra consulta al proveedor.
     let syncWarning=null;
-    try{await syncProviderRealtimeIfDue({siteId:config.site_id,provider:config.telemetry_provider,minimumSeconds:60})}catch(error){syncWarning=String(error?.message||'No se pudo actualizar la telemetría').slice(0,240)}
-    const [sample,deviceState,deviceSn]=await Promise.all([latestCanonical(config.site_id,config.telemetry_provider),states(config),resolveDeviceReference(`site:${config.site_id}`)]);d=deviceState;telemetry={...poolTelemetryFrom(sample,Date.now(),config.telemetry_max_age_seconds),sync_warning:syncWarning};
+    try{await syncProviderRealtimeIfDue({siteId:config.site_id,provider:'isolar',minimumSeconds:60})}catch(error){syncWarning=String(error?.message||'No se pudo actualizar la telemetría').slice(0,240)}
+    const [sample,deviceState,deviceSn]=await Promise.all([latestCanonical(config.site_id,'isolar'),states(config),resolveDeviceReference(`site:${config.site_id}`)]);d=deviceState;telemetry={...poolTelemetryFrom(sample,Date.now(),config.telemetry_max_age_seconds),sync_warning:syncWarning};
     config={...config,site_device_sn:deviceSn||config.site_device_sn};
     const sunsetSafety=poolSunsetSafety(config),decision=activeAutomation==='water'?evaluatePoolWaterState(config,{phase,runtime},telemetry,d,Date.now(),sunsetSafety):evaluatePoolState(config,{phase,runtime},telemetry,d,Date.now(),sunsetSafety);phase=decision.phase;runtime=decision.runtime;
     if(decision.action==='a1_on'){

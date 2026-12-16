@@ -10,14 +10,17 @@ import { archiveRows, ensureSite, findSiteId, readEnergySamples, readLatestEnerg
 import { recordBatterySoc } from './batterySocStore.js';
 
 const adapters = { isolar: new ISolarProvider(), watchpower: new WatchPowerProvider() };
-const PROVIDERS = new Set(Object.keys(adapters));
+export const SOLAR_PROVIDER = 'isolar';
 
 async function providerDb(operation, payload = {}) {
   return await privateRpc('provider', operation, payload);
 }
 
 function assertProvider(provider) {
-  if (!PROVIDERS.has(provider)) {
+  if (provider === 'watchpower') {
+    throw new ProviderError('WatchPower fue retirado. La única fuente activa es i.Solar.', { code: 'PROVIDER_RETIRED', status: 410 });
+  }
+  if (provider !== SOLAR_PROVIDER) {
     const error = new Error('Proveedor no válido.');
     error.status = 400;
     throw error;
@@ -239,7 +242,7 @@ export async function listProviderAccounts() {
   return (sites || []).map((site) => ({
     id: site.id,
     name: site.name,
-    providers: ['isolar','watchpower'].map((provider) => {
+    providers: [SOLAR_PROVIDER].map((provider) => {
       const account = (accounts || []).find((row) => row.site_id === site.id && row.provider === provider);
       return account ? publicAccount(account, (devices || []).filter((device) => device.provider_account_id === account.id)) : { provider, enabled: false, status: 'not_configured', passwordConfigured: false, devices: [] };
     })
@@ -263,7 +266,7 @@ export async function publicProviderCatalog() {
     name: site.name,
     siteKey: `site:${site.id}`,
     deviceSuffix: String(site.device_sn || '').slice(-4),
-    providers: ['isolar','watchpower'].map((provider) => {
+    providers: [SOLAR_PROVIDER].map((provider) => {
       const account = (site.providers || []).find((row) => row.provider === provider);
       return { provider, enabled: Boolean(account?.enabled), status: account?.status || 'not_configured', lastSuccessAt: account?.last_success_at || null, lastAttemptAt: account?.last_attempt_at || null, readOnly: provider === 'watchpower' };
     })
@@ -362,6 +365,7 @@ async function markFailure(account, error) {
 
 async function sessionFor(site, account) {
   if (!account?.enabled) throw new ProviderError('El proveedor está desactivado.', { code: 'PROVIDER_DISABLED', status: 409 });
+  assertProvider(account.provider);
   if (account.blocked_until && new Date(account.blocked_until).getTime() > Date.now()) throw new ProviderError('El proveedor está en pausa preventiva después de varios errores.', { code: 'CIRCUIT_OPEN', status: 423 });
   const existing = await reusableSession(account);
   if (existing) return existing.value;
@@ -582,6 +586,7 @@ async function saveISolarDevice(account, device) {
 }
 
 export async function testProviderConnection({ siteId, provider }) {
+  assertProvider(provider);
   const site = await siteById(siteId);
   const account = await accountFor(siteId, provider);
   if (!account) throw new ProviderError('El proveedor aún no está configurado.', { code: 'NOT_CONFIGURED', status: 409 });
@@ -594,6 +599,7 @@ export async function testProviderConnection({ siteId, provider }) {
 }
 
 export async function syncProviderNow({ siteId, provider }) {
+  assertProvider(provider);
   const site = await siteById(siteId);
   const account = await accountFor(siteId, provider);
   if (!account) throw new ProviderError('El proveedor aún no está configurado.', { code: 'NOT_CONFIGURED', status: 409 });
@@ -897,10 +903,11 @@ export async function downloadISolarDayArchive({ siteId, target = 'today', now =
 }
 
 export async function syncEnabledProviders({ onlyProvider = null, minimumSeconds = 300 } = {}) {
+  if (onlyProvider != null && onlyProvider !== SOLAR_PROVIDER) return [];
   const sites = await listProviderAccounts();
   const results = [];
   for (const site of sites) {
-    for (const account of site.providers.filter((item) => item.enabled && (!onlyProvider || item.provider === onlyProvider))) {
+    for (const account of site.providers.filter((item) => item.enabled && item.provider === SOLAR_PROVIDER)) {
       try {
         // Un solo ciclo i.Solar actualiza todas las instalaciones de la misma
         // cuenta y alimenta los acumulados diarios. No degradarlo a 15 minutos

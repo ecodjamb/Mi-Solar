@@ -91,8 +91,8 @@ function chileHour(now = new Date()) {
 }
 
 export function chooseFreshestProviderSample(samples, now = new Date(), maximumAgeMs = 10 * 60_000) {
-  const candidates = (samples || []).filter((sample) => sample?.canonical).map((sample) => {
-    const timestamp = sample.received_at || sample.sampled_at || sample.canonical?.time?.sampled_at_utc;
+  const candidates = (samples || []).filter((sample) => sample?.canonical && sample.provider === 'isolar').map((sample) => {
+    const timestamp = sample.sampled_at || sample.canonical?.time?.sampled_at_utc || sample.received_at;
     return { ...sample, timestamp, timestampMs: Date.parse(timestamp || '') };
   }).filter((sample) => Number.isFinite(sample.timestampMs)).sort((left, right) => right.timestampMs - left.timestampMs);
   const selected = candidates[0] || null;
@@ -259,21 +259,14 @@ async function evaluateGridOutage(site, row) {
 async function monitorSite(site) {
   if (!site.deviceSn) return { deviceSn: site.deviceSn, status: 'missing-site' };
   try {
-    const providerSamples = await Promise.all(['isolar', 'watchpower'].map(async (provider) => {
-      try { return { ...(await latestCanonical(site.siteId, provider)), provider }; }
-      catch { return null; }
-    }));
-    const freshest = chooseFreshestProviderSample(providerSamples);
-    if (!freshest.sample || freshest.stale) throw new Error('No existe telemetría reciente y confiable de i.Solar ni WatchPower.');
-    const provider = freshest.sample.provider;
+    const provider = 'isolar';
+    const sample = await latestCanonical(site.siteId, provider);
+    const freshest = chooseFreshestProviderSample([{ ...sample, provider }]);
+    if (!freshest.sample || freshest.stale) throw new Error('No existe telemetría reciente y confiable de i.Solar.');
     const sampledAt = freshest.sample.timestamp;
     const realtime = canonicalToLegacy(await presentBatteryCanonical(site.siteId, freshest.sample.canonical));
     const recovery = await notifyServiceHealthy(site);
-    // WatchPower puede publicar 0 W de red cuando simplemente no hay
-    // intercambio. Sin voltaje/frecuencia explícitos eso no prueba un corte.
-    const grid = provider === 'isolar'
-      ? await evaluateGridOutage(site, realtime)
-      : { status: 'provider-without-grid-outage-proof', provider };
+    const grid = await evaluateGridOutage(site, realtime);
     const solar = await evaluateSolarSurplus(site, realtime);
     const batteryAfterSunset = await evaluateBatteryAfterSunset(site, realtime, provider, sampledAt);
     return { deviceSn: site.deviceSn, status: 'ok', provider, sampledAt, recovery, grid, solar, batteryAfterSunset };

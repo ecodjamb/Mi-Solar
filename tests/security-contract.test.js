@@ -38,6 +38,6 @@ const source = sourceFiles.map((file) => fs.readFileSync(path.join(root, file), 
 assert.doesNotMatch(source, /NEXT_PUBLIC_(WATCHPOWER|MISOLAR_SUPERADMIN|PROVIDER_CREDENTIALS|MISOLAR_AUTH)/);
 assert.doesNotMatch(source, /sites\/\$\{[^}]+\}\/providers\/watchpower\/(write|command|settings)/i);
 assert.match(source, /WATCHPOWER_WRITES_ENABLED=false/);
-assert.match(source, /WatchPower: solo lectura/);
+assert.match(source, /WatchPower fue retirado/);
 
 console.log('security contract tests: ok');

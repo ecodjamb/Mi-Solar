@@ -1,5 +1,5 @@
 import { canonicalToLegacy } from './canonicalTelemetry.js';
-import { latestCanonical, providerHistory, providerHistorySeries, publicProviderCatalog } from './providerStore.js';
+import { latestCanonical, providerHistory, providerHistorySeries, publicProviderCatalog, SOLAR_PROVIDER } from './providerStore.js';
 import { storedForecastForDate } from './solarProjection.js';
 import { presentBatteryCanonical, presentSocHistory } from './batterySocStore.js';
 
@@ -106,7 +106,7 @@ function hasMonitorTelemetry(sample, now) {
 }
 
 export async function freshestSavedSample(site, now, { readLatest = latestCanonical, readHistory = providerHistory } = {}) {
-  const enabled = (site.providers || []).filter((item) => item.enabled).map((item) => item.provider);
+  const enabled = (site.providers || []).filter((item) => item.enabled && item.provider === SOLAR_PROVIDER).map((item) => item.provider);
   const selectLatest = (entries) => entries.filter(({sample}) => hasMonitorTelemetry(sample, now))
     .sort((a,b) => sampleTime(b.sample)-sampleTime(a.sample))[0] || null;
   const samples = await Promise.all(enabled.map(async (provider) => ({

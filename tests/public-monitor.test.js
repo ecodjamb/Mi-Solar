@@ -80,20 +80,22 @@ const sample = (minutesAgo, pv, load, battery, timestampValid = true) => ({
 const complete = sample(7,2759,2065,-479);
 const partial = sample(2,null,null,null);
 let historyCalls = 0;
+const providerCalls = [];
 const countHistory = async () => { historyCalls++; return []; };
 let selected = await freshestSavedSample(site,now,{
-  readLatest:async (_id,provider) => provider === 'isolar' ? complete : partial,
+  readLatest:async (_id,provider) => { providerCalls.push(provider); return provider === 'isolar' ? complete : partial; },
   readHistory:countHistory
 });
 assert.equal(selected.provider,'isolar');
+assert.deepEqual(providerCalls,['isolar'],'WatchPower is ignored even with an old enabled account');
 assert.equal(sanitizeMonitorRealtime(selected.sample.canonical).acOutputActivePowerTotal,2065);
 assert.equal(sanitizeMonitorRealtime(selected.sample.canonical).batteryChargingPower,479);
 const idle = sample(2,0,0,0);
 selected = await freshestSavedSample(site,now,{
-  readLatest:async (_id,provider) => provider === 'isolar' ? complete : idle,
+  readLatest:async () => idle,
   readHistory:countHistory
 });
-assert.equal(selected.provider,'watchpower','actual zero telemetry is valid and may be the freshest');
+assert.equal(selected.sample,idle,'actual zero telemetry remains valid');
 assert.equal(historyCalls,0,'do not query history when a recent candidate is valid');
 const recovered = await freshestSavedSample(site,now,{
   readLatest:async (_id,provider) => provider === 'isolar' ? sample(-5,1000,800,0) : partial,
@@ -104,9 +106,9 @@ const recovered = await freshestSavedSample(site,now,{
 });
 assert.equal(recovered.sample,complete,'recover last complete snapshot, preserve its original time');
 assert.equal((await freshestSavedSample(site,now,{
-  readLatest:async (_id,provider) => provider === 'isolar' ? sample(40,2759,2065,-479) : partial,
+  readLatest:async () => partial,
   readHistory:async () => [idle]
-})).sample,idle,'recover a recent usable sample rather than masking it with an older feed');
+})).sample,idle,'recover a usable i.Solar sample when its newest row is incomplete');
 assert.equal(await freshestSavedSample(site,now,{readLatest:async () => partial,readHistory:async () => []}),null);
 assert.match(publicApp,/Todavía no hay una lectura completa respaldada/);
 

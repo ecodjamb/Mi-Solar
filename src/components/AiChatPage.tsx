@@ -9,7 +9,7 @@ type ChatResponse={message:string;sources:Source[];model:string;readOnly:boolean
 const suggestions=[
   {label:'Analizar hoy',prompt:'Analiza el desempeño energético de hoy. Revisa producción solar, consumo, red, batería y calidad de los datos. Dame conclusiones y anomalías concretas.'},
   {label:'Detectar vacíos',prompt:'Revisa la calidad de los datos de los últimos 3 días. Identifica vacíos, fuentes utilizadas y si los gráficos tienen cobertura suficiente.'},
-  {label:'Comparar fuentes',prompt:'Compara el estado reciente de i.Solar y WatchPower: última lectura, sincronizaciones, errores y coherencia. Indica cuál fuente parece más confiable ahora.'},
+  {label:'Revisar i.Solar',prompt:'Revisa el estado de i.Solar: última lectura respaldada, sincronizaciones y errores recientes.'},
   {label:'Cuenta Enel',prompt:'Analiza el período actual de Enel, las lecturas, la proyección Mi Solar y la proyección del medidor. Explica cualquier diferencia y qué revisar.'},
   {label:'Automatización piscina',prompt:'Revisa la configuración, estado y eventos recientes de la automatización solar de la piscina. Indica bloqueos o mejoras recomendadas.'},
   {label:'Plan de mejoras',prompt:'Usando datos recientes y el estado del sistema, propón las 5 mejoras más valiosas para Mi Solar, ordenadas por impacto y facilidad de verificación.'}

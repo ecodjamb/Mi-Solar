@@ -26,7 +26,7 @@ import { ARRAYAN_BATTERY_BANK, ARRAYAN_INVERTER } from './utils/equipmentElectri
 import { APP_VERSION, REFRESH_POLICY, SESSION_POLICY } from './config';
 import { readSiteCache, writeSiteCache } from './services/siteCache';
 import { needsMonthRefresh, nextProviderRefreshDelay, withCurrentDay } from './utils/refresh';
-import { fetchProviderRawHistory, fetchProviderSeries } from './services/providerHistory';
+import { fetchProviderSeries } from './services/providerHistory';
 import {
   batteryChargePower,batteryDischargePower,batterySoc,batteryVoltage,chileDayApiChunks,chileSiteRangeApiRange,chileWeekApiRange,clp,dailyEnergy,dataQuality,
   detectPvCount,effectiveGridPower,filterRowsForSiteDate,filterRowsForSiteMonth,filterRowsForSiteRange,formatClock,formatDate,formatSiteDate,gridFrequency,gridVoltage,solarSystemToLoadPower,solarToLoadPower,
@@ -135,7 +135,7 @@ export default function App(){
   const [selected,setSelected]=useState('');
   const [providerCatalog,setProviderCatalog]=useState<ProviderCatalog|null>(null);
   const [appIdentity,setAppIdentity]=useState<AppIdentity|null>(null);
-  const [source,setSource]=useState<ProviderName>('isolar');
+  const source:ProviderName='isolar';
   const [realtime,setRealtime]=useState<Realtime>({});
   const [summary,setSummary]=useState<Realtime>({});
   const [rawDayRows,setRawDayRows]=useState<HistoryRow[]>([]);
@@ -313,7 +313,7 @@ export default function App(){
           const summaryValue=preserveTechnicalFields(cached?.summary||cached?.realtime||{},incomingSummary);
           if(!Object.keys(value).length)return false;
           if(!isEnergyBalanceCoherent(value)){
-            if(fromProvider)setSyncMessage(`${provider==='isolar'?'i.Solar':'WatchPower'} entregó una combinación de potencias físicamente inconsistente. Se descartó esa muestra y se conserva únicamente el último flujo coherente.`);
+            if(fromProvider)setSyncMessage('i.Solar entregó una combinación de potencias físicamente inconsistente. Se descartó esa muestra y se conserva únicamente el último flujo coherente.');
             return false;
           }
           writeSiteCache(sn,{realtime:value,summary:summaryValue},provider);
@@ -336,7 +336,7 @@ export default function App(){
         }else{
           applyResult(await apiLive<LiveResponse>(`devices/${sn}/live`),true);
         }
-        if(selectedRef.current===sn&&sourceRef.current===provider)setSyncMessage(originError?`No se pudo consultar ${provider==='isolar'?'i.Solar':'WatchPower'} ahora: ${originError}. Se conserva la última muestra respaldada.`:'');
+        if(selectedRef.current===sn&&sourceRef.current===provider)setSyncMessage(originError?`No se pudo consultar i.Solar ahora: ${originError}. Se conserva la última muestra respaldada.`:'');
       }catch{
         if(selectedRef.current===sn)setSyncMessage('No se pudo actualizar ahora. La app conserva el último dato identificado como anterior y reintentará en cinco minutos o al pulsar Actualizar.');
       }finally{
@@ -361,7 +361,6 @@ export default function App(){
   async function loadDayHistory(sn=selected){
     if(!sn)return;
     const provider=sourceRef.current;
-    const providerSite=providerSiteFor(sn);
     const cachedDay=filterRowsForSiteDate(readSiteCache(sn,provider)?.dayRows||[],siteDate);
     const hydrationKey=`${provider}:${sn}:${siteDate}`;
     const requiresFullDay=!fullDayHydratedRef.current.has(hydrationKey);
@@ -376,19 +375,6 @@ export default function App(){
       // huecos antiguos, la base ya reparada nunca volvía a entregarlos y los
       // kWh acumulados quedaban permanentemente por debajo del valor real.
       if(latestCached&&!requiresFullDay)archiveRange.start=new Date(Math.max(Date.parse(archiveRange.start),latestCached-10*60_000)).toISOString();
-      if(provider==='watchpower'&&providerSite){
-        const providerRows=await fetchProviderRawHistory({siteId:providerSite.id,provider,start:archiveRange.start,end:archiveRange.end});
-        const dayRows=filterRowsForSiteDate(providerRows,siteDate);
-        if(sourceRef.current!==provider||selectedRef.current!==sn)return;
-        setRawDayRows(dayRows);
-        writeSiteCache(sn,{dayRows},provider);
-        fullDayHydratedRef.current.add(hydrationKey);
-        markUpdated('day');
-        const last=dayRows.length?parseApiTime(dayRows.at(-1)?.currentTime):null;
-        const lastLabel=last?last.toLocaleTimeString('es-CL',{timeZone:'America/Santiago',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'sin muestras';
-        setHistoryMessage(`Día cargado desde el respaldo WatchPower · última muestra ${lastLabel}.`);
-        return;
-      }
       try{
         const archived=await api<{list:HistoryRow[]}>(`devices/${sn}/archive?start=${encodeURIComponent(archiveRange.start)}&end=${encodeURIComponent(archiveRange.end)}`);
         if(archived.list?.length){
@@ -451,7 +437,6 @@ export default function App(){
         const archived=await fetchProviderSeries({deviceSn:sn,provider,start:utc.start,end:utc.end,resolution:'hour'});
         if(archived.list?.length){if(sourceRef.current!==provider)return;setRawWeekRows(archived.list);writeSiteCache(sn,{weekRows:archived.list},provider);markUpdated('week');return}
       }catch{ /* Si el respaldo no responde, se consulta el origen. */ }
-      if(provider==='watchpower'){if(sourceRef.current===provider)setRawWeekRows([]);return}
       const range=chileSiteRangeApiRange(weekRange.siteStart,weekRange.siteEnd);
       const response=await fetchHistoryRange(sn,range.start,range.end,24);
       if(response.list?.length){setRawWeekRows(response.list);writeSiteCache(sn,{weekRows:response.list},provider);}
@@ -486,7 +471,6 @@ export default function App(){
       const archived=await fetchProviderSeries({deviceSn:sn,provider,start:archiveRange.start,end:archiveRange.end,resolution:'hour'});
       if(archived.list?.length){if(sourceRef.current!==provider)return;setRawMonthRows(archived.list);writeSiteCache(sn,{monthRows:archived.list,monthCheckedAt:Date.now()},provider);markUpdated('month');setHistoryMessage('Información energética mensual actualizada.');return}
     }catch{ /* Si el archivo no responde, se consulta el origen por bloques. */ }
-    if(provider==='watchpower'){if(sourceRef.current===provider)setRawMonthRows([]);setHistoryMessage('WatchPower aún no tiene muestras respaldadas para este mes.');return}
     const rows:HistoryRow[]=[];
     const warnings:string[]=[];
     for(let i=0;i<chunks.length;i+=1){
@@ -589,9 +573,6 @@ export default function App(){
     // la instalación anterior. Cada sitio recupera su propio corte de las
     // 22:00 desde el backend.
     setStoredForecast(null);
-    const preferred=(localStorage.getItem(`misolar-provider:${sn}`) as ProviderName)||'isolar';
-    const configured=providerSiteFor(sn)?.providers.find(item=>item.provider===preferred)?.enabled;
-    sourceRef.current=configured?preferred:'isolar';setSource(sourceRef.current);
     const cached=readSiteCache(sn,sourceRef.current);
     const cachedRealtimeAvailable=Boolean(cached?.realtimeSavedAt&&isEnergyBalanceCoherent(cached?.realtime||{}));
     const cachedRealtimeFresh=Boolean(cachedRealtimeAvailable&&cached?.realtimeSavedAt&&Date.now()-cached.realtimeSavedAt<=2*60_000);
@@ -615,15 +596,6 @@ export default function App(){
     // independientes y se completan en paralelo desde la base propia.
     await refreshRealtime(sn,refreshMode);
     void Promise.allSettled([refreshDayHistory(sn),refreshWeekHistory(sn),refreshMonthHistory(sn)]);
-  }
-
-  function switchProvider(provider:ProviderName){
-    if(provider===sourceRef.current)return;
-    sourceRef.current=provider;setSource(provider);localStorage.setItem(`misolar-provider:${selected}`,provider);
-    const cached=readSiteCache(selected,provider);
-    setRealtime(cached?.realtime||{});setSummary(cached?.summary||{});setRawDayRows(cached?.dayRows||[]);setRawWeekRows(cached?.weekRows||[]);setRawMonthRows(cached?.monthRows||[]);setTimelineIndex(null);
-    setSyncMessage(provider==='watchpower'?'Cargando exclusivamente datos de WatchPower…':'Cargando exclusivamente datos de i.Solar…');
-    void refreshAll(selected,'if-stale');
   }
 
   useEffect(()=>{const timer=setInterval(()=>setClock(formatClock()),1000);return()=>clearInterval(timer)},[]);
@@ -790,13 +762,13 @@ export default function App(){
     <Sidebar page={page} setPage={setPage} site={device?.nickName||'Mi instalación'} waterEnabled={waterEnabled} showUsers={showUsers} showFamily={showFamily} allowedMenus={allowedMenus} onLogout={async()=>{await Promise.allSettled([api('logout',{method:'POST'}),api('app-auth/logout',{method:'POST'})]);setAuth(false);setAppIdentity(null)}}/>
     <main className="content">
       {solarChrome&&<header className="topbar">
-        <div className="source-controls"><label><small>Instalación</small><select value={selected} onChange={e=>switchDevice(e.target.value)}>{devices.map(d=><option key={d.deviceSn} value={d.deviceSn}>{d.nickName||d.deviceSn}</option>)}</select></label><label><small>Fuente instantánea</small><select value={source} onChange={e=>switchProvider(e.target.value as ProviderName)}><option value="isolar">i.Solar</option><option value="watchpower" disabled={!selectedProviderSite?.providers.find(item=>item.provider==='watchpower')?.enabled}>WatchPower{!selectedProviderSite?.providers.find(item=>item.provider==='watchpower')?.enabled?' · pendiente':''}</option></select></label><span className={`online ${liveFresh?'is-fresh':'is-stale'}`}>● {selectedProviderStatus?.status==='temporarily_blocked'?'Bloqueado temporalmente':liveStatus}</span>{source==='watchpower'&&<em className="read-only-chip">Solo lectura</em>}</div>
+        <div className="source-controls"><label><small>Instalación</small><select value={selected} onChange={e=>switchDevice(e.target.value)}>{devices.map(d=><option key={d.deviceSn} value={d.deviceSn}>{d.nickName||d.deviceSn}</option>)}</select></label><div><small>Fuente de telemetría</small><br/><strong>i.Solar</strong></div><span className={`online ${liveFresh?'is-fresh':'is-stale'}`}>● {selectedProviderStatus?.status==='temporarily_blocked'?'Bloqueado temporalmente':liveStatus}</span></div>
         <div className="time-box time-box-compact"><div><strong>{clock}</strong><span>Último dato: {formatDate(realtime.currentTime||realtime.createTime)}</span></div><small>Consulta {lastFetch?lastFetch.toLocaleTimeString('es-CL',{timeZone:'America/Santiago',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}):'—'} <b>· v{APP_VERSION}</b></small></div>
         {appIdentity?.authenticated&&<button className="account-chip" onClick={()=>setPage(showUsers?'users':'integrations')} title={showUsers?'Ver usuarios y credenciales':'Ver domótica'}><ShieldCheck/><span><b>{appIdentity.user?.displayName||'Mi Solar'}</b><small>@{appIdentity.user?.username}</small></span></button>}
         {appIdentity?.authenticated?<AppNotificationCenter/>:null}
         <button className="refresh-button monitor-launch-button" onClick={()=>setMonitor(true)} title="Abrir una vista permanente y responsiva del estado del sistema"><MonitorIcon/><span>Estado monitor</span></button>
         <button className="refresh-button day-sync-button" onClick={()=>void completeTodayNow()} disabled={daySyncing||loading||source!=='isolar'||!selectedProviderSite?.providers.some(item=>item.provider==='isolar'&&item.enabled)} title="Traer el día de hoy desde i.Solar, guardar las muestras faltantes y recalcular acumulados"><Download className={daySyncing?'spin':''}/><span>{daySyncing?'Completando día…':'Completar día'}</span></button>
-        <button className="refresh-button" onClick={()=>void updateRealtimeNow()} disabled={loading||daySyncing} title={source==='isolar'?'Forzar una transmisión nueva del inversor y actualizar el flujo':'Consultar WatchPower y guardar el último flujo'}><RefreshCw className={loading?'spin':''}/><span>{loading?'Actualizando flujo…':'Actualizar ahora'}</span></button>
+        <button className="refresh-button" onClick={()=>void updateRealtimeNow()} disabled={loading||daySyncing} title="Forzar una transmisión nueva del inversor y actualizar el flujo"><RefreshCw className={loading?'spin':''}/><span>{loading?'Actualizando flujo…':'Actualizar ahora'}</span></button>
       </header>}
       {!solarChrome&&<header className={`non-solar-context ${page==='water'?'water-context':''}`}>{page==='water'&&<span><small>Instalación</small><b>El Arrayán</b></span>}{appIdentity?.authenticated&&<div className="account-chip session-chip" title="Sesión actual de Mi Solar"><ShieldCheck/><span><b>{appIdentity.user?.displayName||'Mi Solar'}</b><small>@{appIdentity.user?.username} · sesión activa</small></span></div>}</header>}
       {solarChrome&&syncMessage&&<div className="data-warning-banner">{syncMessage}</div>}
@@ -863,7 +835,7 @@ export default function App(){
 
         {page==='equipment'&&<EquipmentPage deviceSn={selected} siteLabel={siteLabel} realtime={validatedRealtime} summary={summary} gridLabel={gridSourceLabel} today={today} week={week} month={month} lastSectionUpdate={lastSectionUpdate} quality={quality} solarModel={solarModel}/>}
         {page==='equipment'&&profile.key==='puerto-montt'&&<BatterySocPanel key={selected} deviceSn={selected} canManage={actionAllowed('credentials.manage')}/>}
-        {page==='programming'&&<>{source==='watchpower'?<section className="panel provider-readonly-notice"><h2>WatchPower: solo lectura para el inversor</h2><p>Las automatizaciones de piscina pueden usar esta telemetría. Los cambios de Output y Redischarge requieren i.Solar.</p></section>:null}<ProgrammingPage deviceSn={selected} siteId={selectedProviderSite?.id} siteLabel={siteLabel} currentTime={clock} tomorrowDate={tomorrowDate} tomorrowForecast={forecastTomorrow} canManage={actionAllowed('credentials.manage')} activeProvider={source} liveTelemetry={domoticsTelemetry}/></>}
+        {page==='programming'&&<><ProgrammingPage deviceSn={selected} siteId={selectedProviderSite?.id} siteLabel={siteLabel} currentTime={clock} tomorrowDate={tomorrowDate} tomorrowForecast={forecastTomorrow} canManage={actionAllowed('credentials.manage')} activeProvider={source} liveTelemetry={domoticsTelemetry}/></>}
         {page==='integrations'&&<IntegrationsPage siteLabel={siteLabel} siteId={selectedProviderSite?.id} mode="domotics" activeProvider={source} liveTelemetry={domoticsTelemetry}/>}
         {page==='water'&&waterEnabled&&<WaterCostsPage key={selected} deviceSn={selected} siteLabel={siteLabel}/>}
         {page==='users'&&showUsers&&<UsersPage siteLabel={siteLabel} siteId={selectedProviderSite?.id}/>}

@@ -1,3 +1,7 @@
+# Mi Solar v8.81.15
+
+- i.Solar queda como única fuente de telemetría de los inversores. WatchPower se retira tras quedar fuera de servicio el dongle de El Arrayán. Se preservan los registros históricos.
+
 # Mi Solar v8.81.14
 
 - Monitor público y Pantalla 1 conservan la última telemetría válida cuando un proveedor devuelve un registro vacío. Los ceros reportados siguen siendo válidos; los faltantes ya no reemplazan una lectura completa.

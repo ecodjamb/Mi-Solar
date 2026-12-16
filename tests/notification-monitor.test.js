@@ -57,13 +57,14 @@ const freshest = chooseFreshestProviderSample([
   { provider: 'isolar', received_at: '2026-09-01T19:50:00Z', canonical: { quality: { provider: 'isolar' } } },
   { provider: 'watchpower', received_at: '2026-09-01T19:58:00Z', canonical: { quality: { provider: 'watchpower' } } }
 ], new Date('2026-09-01T20:00:00Z'));
-assert.equal(freshest.sample.provider, 'watchpower', 'El monitor elige el proveedor con la muestra más reciente');
+assert.equal(freshest.sample.provider, 'isolar', 'El monitor ignora WatchPower aunque su muestra sea más reciente');
 assert.equal(freshest.stale, false);
 
 const monitorSource = readFileSync(new URL('../server/notificationMonitor.js', import.meta.url), 'utf8');
 assert.doesNotMatch(monitorSource, /loginOrigin|readInverterRealtime|logoutOrigin/, 'El monitor no debe abrir sesiones adicionales en i.Solar');
 assert.match(monitorSource, /battery-after-sunset/);
 assert.match(monitorSource, /latestCanonical\(site\.siteId, provider\)/);
-assert.match(monitorSource, /provider === 'isolar'[\s\S]*evaluateGridOutage/, 'WatchPower no debe convertir 0 W de intercambio en un supuesto corte');
+assert.match(monitorSource, /const provider = 'isolar';[\s\S]*evaluateGridOutage/, 'Las alertas solo consultan i.Solar');
+assert.doesNotMatch(monitorSource.slice(monitorSource.indexOf('async function monitorSite')), /watchpower/i);
 
 console.log('notification monitor tests: ok');

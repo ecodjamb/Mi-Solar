@@ -15,6 +15,12 @@ Este documento es la referencia única para organizar, versionar, probar y publi
 - La versión de Alexa se define separadamente en `release.config.json` y debe coincidir con su manifiesto, documento APL y Lambda.
 - `npm run version:check` impide compilar o publicar cuando exista cualquier diferencia.
 
+## Fuente de telemetría solar
+
+- Desde Mi Solar v8.81.15, **i.Solar es la única fuente activa de telemetría de los inversores** de El Arrayán y Puerto Montt. WatchPower se retira tras quedar fuera de servicio su dongle del inversor Voltronic de El Arrayán.
+- Inicio, gráficos, Monitor público, Pantalla 1, Alexa, alertas, automatización de piscina y Chat IA consumen i.Solar o el archivo Mi Solar alimentado por i.Solar. Si la fuente no responde, se conserva la última lectura válida respaldada y su fecha; no se recurre a WatchPower.
+- Se conservan las muestras y registros históricos ya guardados. No se habilitan sincronizaciones ni consultas activas a WatchPower, incluso si queda una configuración anterior. La política no modifica Tuya, Open‑Meteo ni otras fuentes que no son telemetría del inversor.
+
 ## Flujo automático
 
 1. Los cambios se preparan en una rama de trabajo.

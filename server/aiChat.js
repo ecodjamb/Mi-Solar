@@ -8,7 +8,7 @@ const DOMAINS = new Set([
   'catalogo','energia','calidad_datos','proveedores','enel','aguas','equipos',
   'radiacion','domotica','piscina','notificaciones','familia'
 ]);
-const PROVIDERS = new Set(['isolar','watchpower','todos']);
+const PROVIDERS = new Set(['isolar']);
 const RESOLUTIONS = new Set(['hora','dia']);
 const MAX_TOOL_ROUNDS = 5;
 const requestWindow = new Map();
@@ -123,9 +123,8 @@ async function readQuality(siteId, args) {
   return { periodo: { desde: r.from, hasta: r.to }, muestras: sorted.length, primera: sorted[0]?.sample_at || null, ultima: sorted.at(-1)?.sample_at || null, fuentes: Object.fromEntries(sources), vacios_mayores_7_min: gaps.slice(0,100), cantidad_vacios: gaps.length };
 }
 
-async function readProviders(siteId, args) {
-  const provider = PROVIDERS.has(args.proveedor) && args.proveedor !== 'todos' ? args.proveedor : null;
-  const filter = provider ? `&provider=eq.${provider}` : '';
+async function readProviders(siteId) {
+  const filter = '&provider=eq.isolar';
   const accounts = await rest(`provider_accounts?site_id=eq.${siteId}${filter}&select=id,site_id,provider,enabled,username_masked,status,consecutive_failures,blocked_until,last_success_at,last_attempt_at,last_error_code,last_error_sanitized,updated_at&order=provider.asc`) || [];
   const accountIds = accounts.map(row => Number(row.id)).filter(Number.isInteger);
   const [devices, runs, alarms] = await Promise.all([
@@ -208,7 +207,7 @@ async function databaseCatalog(session) {
     modo: 'solo lectura', zona_horaria: 'America/Santiago', rol: session.access.role,
     areas: {
       energia: 'históricos y acumulados de producción, consumo, red y batería', calidad_datos: 'muestras, fuentes y vacíos temporales',
-      proveedores: 'estado i.Solar/WatchPower, sincronizaciones y alarmas sin secretos', enel: 'cuentas, lecturas y proyecciones',
+      proveedores: 'estado de i.Solar, sincronizaciones y alarmas sin secretos', enel: 'cuentas, lecturas y proyecciones',
       aguas: 'cuentas, períodos y lecturas', equipos: 'inventario y especificaciones', radiacion: 'pronósticos y revisiones',
       domotica: 'reglas Tuya y ejecuciones', piscina: 'configuración, estado y eventos A1/A2', notificaciones: 'eventos y avisos',
       familia: 'cuentas corrientes, gastos recurrentes y préstamos según permisos'
@@ -226,7 +225,7 @@ async function executeReadTool(session, defaults, args) {
   let data;
   if (args.dominio === 'energia') data = await readEnergy(siteId, args);
   else if (args.dominio === 'calidad_datos') data = await readQuality(siteId, args);
-  else if (args.dominio === 'proveedores') data = await readProviders(siteId, args);
+  else if (args.dominio === 'proveedores') data = await readProviders(siteId);
   else if (args.dominio === 'enel') data = await readEnel(siteId);
   else if (args.dominio === 'aguas') data = await readWater(siteId);
   else if (args.dominio === 'equipos') data = await readEquipment(siteId);

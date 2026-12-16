@@ -27,7 +27,7 @@ import {
 import { validateWaterBillDocuments, validateWaterImages } from '../server/waterBillAi.js';
 import { appSessionStatus, changeAppPassword, loginApp, logoutApp, requireAppPermission, requireAppViewIfEnabled } from '../server/appAuth.js';
 import {
-  auditISolarHistoryToday, disconnectProvider, downloadISolarDayArchive, forceISolarRealtimeNow, latestCanonical, listProviderAccounts, providerHistory, providerHistorySeries, repairISolarHistoryToday, saveProviderCredentials,
+  auditISolarHistoryToday, disconnectProvider, downloadISolarDayArchive, forceISolarRealtimeNow, latestCanonical, listProviderAccounts, providerHistory, repairISolarHistoryToday, saveProviderCredentials,
   providerQueryControl, setProviderQueriesPaused, syncProviderIfDue, syncProviderRealtimeIfDue, syncEnabledProviders, publicProviderCatalog,
   withISolarProviderSession
 } from '../server/providerStore.js';
@@ -354,7 +354,11 @@ export default async function handler(req, res) {
       return sendJson(res, 200, { sites, queryControls: { isolar: isolarQueryControl } });
     }
 
-    const providerQueryPause = route.match(/^providers\/(isolar|watchpower)\/query-pause$/);
+    if (/^(?:sites\/\d+\/)?providers\/watchpower(?:\/|$)/.test(route)) {
+      return sendJson(res, 410, { error: 'WatchPower fue retirado. La única fuente activa es i.Solar.', code: 'PROVIDER_RETIRED' });
+    }
+
+    const providerQueryPause = route.match(/^providers\/(isolar)\/query-pause$/);
     if (providerQueryPause && method === 'POST') {
       const actor = await requireAppPermission(req, 'credentials.manage');
       const paused = parseBody(req).paused === true;
@@ -520,7 +524,7 @@ export default async function handler(req, res) {
       } catch (cause) {
         archiveError = cause instanceof Error ? cause.message : 'No fue posible comprobar el archivo permanente.';
       }
-      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.14', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.15', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
     }
 
     if (method === 'POST' && route === 'automation/run') {
@@ -1055,11 +1059,10 @@ export default async function handler(req, res) {
       const start = String(req.query?.start || '');
       const end = String(req.query?.end || '');
       const resolution = req.query?.resolution === 'day' ? 'day' : 'hour';
-      const provider = req.query?.provider === 'watchpower' ? 'watchpower' : 'isolar';
+      if (req.query?.provider === 'watchpower') return sendJson(res, 410, { error: 'WatchPower fue retirado. La única fuente activa es i.Solar.', code: 'PROVIDER_RETIRED' });
+      const provider = 'isolar';
       if (!start || !end || !Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end))) return sendJson(res, 400, { error: 'Rango de serie inválido.' });
-      const stored = provider === 'watchpower'
-        ? { rows: await providerHistorySeries(sn, provider, new Date(start).toISOString(), new Date(end).toISOString(), resolution), configured: true, resolution }
-        : await readArchiveSeries(sn, new Date(start).toISOString(), new Date(end).toISOString(), resolution);
+      const stored = await readArchiveSeries(sn, new Date(start).toISOString(), new Date(end).toISOString(), resolution);
       const rows = await presentSocHistory(sn, stored.rows, new Date(start).toISOString(), new Date(end).toISOString(), resolution);
       return sendJson(res, 200, { list: rows, total: rows.length, source: `misolar-archive-${provider}`, provider, resolution: stored.resolution, configured: stored.configured });
     }

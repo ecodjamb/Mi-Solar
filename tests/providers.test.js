@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
 import { canonicalToLegacy, normalizeISolar, normalizeWatchPower } from '../server/canonicalTelemetry.js';
+import { latestCanonical, providerHistory, syncProviderIfDue, syncProviderNow, syncEnabledProviders, testProviderConnection } from '../server/providerStore.js';
+
+for (const operation of [
+  () => latestCanonical(2,'watchpower'),
+  () => providerHistory(2,'watchpower','2026-12-15','2026-12-16'),
+  () => syncProviderIfDue({siteId:2,provider:'watchpower'}),
+  () => syncProviderNow({siteId:2,provider:'watchpower'}),
+  () => testProviderConnection({siteId:2,provider:'watchpower'})
+]) await assert.rejects(operation,{status:410,code:'PROVIDER_RETIRED'});
+assert.deepEqual(await syncEnabledProviders({onlyProvider:'watchpower'}),[]);
 import { looksLikeExpiredISolarSession, shouldRecordProviderFailure } from '../server/providerStore.js';
 import { ISolarProvider } from '../server/providers/isolarProvider.js';
 import { WatchPowerProvider, WATCHPOWER_WRITES_ENABLED } from '../server/providers/watchPowerProvider.js';
