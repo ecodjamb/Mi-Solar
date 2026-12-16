@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sanitizeMonitorHistory, sanitizeMonitorRealtime } from '../server/publicMonitor.js';
+import { freshestSavedSample, sanitizeMonitorHistory, sanitizeMonitorRealtime } from '../server/publicMonitor.js';
 
 const main=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
 const monitorEntry=readFileSync(new URL('../src/monitor.tsx',import.meta.url),'utf8');
@@ -67,6 +67,48 @@ checkMonitor1Soc(0,'wh',0);
 checkMonitor1Soc(42,'wh',42,true); // retain the conservative value with its separate freshness flag
 checkMonitor1Soc(74,'ah',null); // don't silently fall back to the earlier calculation
 checkMonitor1Soc(null,'wh',null);
+
+// Production regression: a newer WatchPower envelope had a valid timestamp but
+// null telemetry, and legacy serialization turned those nulls into 0 W.
+const now = new Date('2026-12-16T21:45:00Z');
+const site = { id:2, providers:[{provider:'isolar',enabled:true},{provider:'watchpower',enabled:true}] };
+const sample = (minutesAgo, pv, load, battery, timestampValid = true) => ({
+  sampled_at:new Date(now.getTime()-minutesAgo*60_000).toISOString(),
+  canonical:{ time:{timestamp_valid:timestampValid}, pv:{total_power:pv,mppt1_power:pv},
+    load:{active_power:load}, battery:{power:battery}, quality:{energy_balance:{status:'coherent'}} }
+});
+const complete = sample(7,2759,2065,-479);
+const partial = sample(2,null,null,null);
+let historyCalls = 0;
+const countHistory = async () => { historyCalls++; return []; };
+let selected = await freshestSavedSample(site,now,{
+  readLatest:async (_id,provider) => provider === 'isolar' ? complete : partial,
+  readHistory:countHistory
+});
+assert.equal(selected.provider,'isolar');
+assert.equal(sanitizeMonitorRealtime(selected.sample.canonical).acOutputActivePowerTotal,2065);
+assert.equal(sanitizeMonitorRealtime(selected.sample.canonical).batteryChargingPower,479);
+const idle = sample(2,0,0,0);
+selected = await freshestSavedSample(site,now,{
+  readLatest:async (_id,provider) => provider === 'isolar' ? complete : idle,
+  readHistory:countHistory
+});
+assert.equal(selected.provider,'watchpower','actual zero telemetry is valid and may be the freshest');
+assert.equal(historyCalls,0,'do not query history when a recent candidate is valid');
+const recovered = await freshestSavedSample(site,now,{
+  readLatest:async (_id,provider) => provider === 'isolar' ? sample(-5,1000,800,0) : partial,
+  readHistory:async (_id,provider,_start,_end,limit) => {
+    assert.equal(limit,120);
+    return provider === 'isolar' ? [complete,sample(1,2759,2065,-479,false)] : [partial];
+  }
+});
+assert.equal(recovered.sample,complete,'recover last complete snapshot, preserve its original time');
+assert.equal((await freshestSavedSample(site,now,{
+  readLatest:async (_id,provider) => provider === 'isolar' ? sample(40,2759,2065,-479) : partial,
+  readHistory:async () => [idle]
+})).sample,idle,'recover a recent usable sample rather than masking it with an older feed');
+assert.equal(await freshestSavedSample(site,now,{readLatest:async () => partial,readHistory:async () => []}),null);
+assert.match(publicApp,/Todavía no hay una lectura completa respaldada/);
 
 const history=sanitizeMonitorHistory({currentTime:'2026-11-16T15:00:00.000Z',pvInputPower1:1000,aggregateHours:1,secret:'no-publicar'});
 assert.equal(history.pvInputPower1,1000);

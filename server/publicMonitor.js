@@ -1,5 +1,5 @@
 import { canonicalToLegacy } from './canonicalTelemetry.js';
-import { latestCanonical, providerHistorySeries, publicProviderCatalog } from './providerStore.js';
+import { latestCanonical, providerHistory, providerHistorySeries, publicProviderCatalog } from './providerStore.js';
 import { storedForecastForDate } from './solarProjection.js';
 import { presentBatteryCanonical, presentSocHistory } from './batterySocStore.js';
 
@@ -91,21 +91,43 @@ function zonedMidnightUtc(date, timeZone = SITE_TIME_ZONE) {
 }
 
 function sampleTime(sample) {
-  const parsed = Date.parse(sample?.sampled_at || sample?.received_at || '');
+  const parsed = Date.parse(sample?.sampled_at || sample?.canonical?.time?.sampled_at_utc || '');
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-async function freshestSavedSample(site) {
-  const enabled = (site.providers || []).filter((item) => item.enabled).map((item) => item.provider);
-  const samples = await Promise.all(enabled.map(async (provider) => ({
-    provider,
-    sample: await latestCanonical(site.id, provider).catch(() => null)
-  })));
-  return samples.filter((item) => item.sample?.canonical).sort((left, right) => sampleTime(right.sample) - sampleTime(left.sample))[0] || null;
+function hasMonitorTelemetry(sample, now) {
+  const data = sample?.canonical;
+  const time = sampleTime(sample);
+  // Validate the original readings before canonicalToLegacy can turn missing
+  // values into zero. A complete, explicitly measured idle sample is valid.
+  return !!data && time > 0 && time <= now.getTime() + 60_000 &&
+    data.time?.timestamp_valid !== false && data.quality?.energy_balance?.status !== 'inconsistent' &&
+    Number.isFinite(data.pv?.total_power) && Number.isFinite(data.load?.active_power) && Number.isFinite(data.battery?.power);
 }
 
-async function publicSiteSnapshot(site, today, from, to) {
-  const latest = await freshestSavedSample(site);
+export async function freshestSavedSample(site, now, { readLatest = latestCanonical, readHistory = providerHistory } = {}) {
+  const enabled = (site.providers || []).filter((item) => item.enabled).map((item) => item.provider);
+  const selectLatest = (entries) => entries.filter(({sample}) => hasMonitorTelemetry(sample, now))
+    .sort((a,b) => sampleTime(b.sample)-sampleTime(a.sample))[0] || null;
+  const samples = await Promise.all(enabled.map(async (provider) => ({
+    provider,
+    sample: await readLatest(site.id, provider).catch(() => null)
+  })));
+  const latest = selectLatest(samples);
+  if (latest && now.getTime()-sampleTime(latest.sample) <= 15*60_000) return latest;
+  // No extra reads while a recent complete snapshot exists. If it is absent
+  // or stale, try the saved history of providers with incomplete latest rows.
+  const from = new Date(now.getTime()-6*60*60_000).toISOString();
+  const to = now.toISOString();
+  const saved = await Promise.all(samples.filter(({sample}) => !hasMonitorTelemetry(sample, now)).map(async ({provider}) => {
+    const rows = await readHistory(site.id, provider, from, to, 120).catch(() => []);
+    return rows.map((sample) => ({ provider, sample }));
+  }));
+  return selectLatest([...samples, ...saved.flat()]);
+}
+
+async function publicSiteSnapshot(site, today, from, to, now) {
+  const latest = await freshestSavedSample(site, now);
   if (!latest) {
     return { id: site.id, key: site.siteKey, name: site.name, available: false, realtime: {}, history: [], forecastTodayKwh: null };
   }
@@ -121,10 +143,10 @@ async function publicSiteSnapshot(site, today, from, to) {
     name: site.name,
     available: true,
     provider: latest.provider,
-    sampledAt: latest.sample.sampled_at || latest.sample.received_at || null,
+    sampledAt: new Date(sampleTime(latest.sample)).toISOString(),
     realtime: sanitizeMonitorRealtime(canonical),
     history: history.map(sanitizeMonitorHistory),
-    forecastTodayKwh: Number.isFinite(Number(forecast?.forecastKwh)) ? Number(forecast.forecastKwh) : null
+    forecastTodayKwh: forecast?.forecastKwh != null && forecast.forecastKwh !== '' && Number.isFinite(Number(forecast.forecastKwh)) ? Number(forecast.forecastKwh) : null
   };
 }
 
@@ -137,7 +159,7 @@ export async function publicMonitorSnapshot(now = new Date()) {
   const from = zonedMidnightUtc(today);
   const to = zonedMidnightUtc(addDays(today, 1));
   const catalog = await publicProviderCatalog();
-  const sites = await Promise.all(catalog.map((site) => publicSiteSnapshot(site, today, from, to)));
+  const sites = await Promise.all(catalog.map((site) => publicSiteSnapshot(site, today, from, to, now)));
   return {
     readOnly: true,
     generatedAt: now.toISOString(),

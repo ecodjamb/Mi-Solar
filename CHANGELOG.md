@@ -1,3 +1,7 @@
+# Mi Solar v8.81.14
+
+- Monitor público y Pantalla 1 conservan la última telemetría válida cuando un proveedor devuelve un registro vacío. Los ceros reportados siguen siendo válidos; los faltantes ya no reemplazan una lectura completa.
+
 # Mi Solar v8.81.13
 
 - Monitor 1 recibe el SOC por Wh de Puerto Montt por la API pública existente, sin cambiar el firmware, las API privadas ni El Arrayán.

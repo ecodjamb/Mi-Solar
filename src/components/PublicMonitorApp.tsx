@@ -91,7 +91,7 @@ export default function PublicMonitorApp(){
   if(!payload||!site){
     return <main className="public-monitor-state">
       <div><span><Sun/></span><small>Mi Solar · acceso público</small><h1>Estado monitor</h1>
-        {error?<><AlertTriangle/><p>{error}</p><button type="button" onClick={()=>void load()}><RefreshCw/> Reintentar</button></>:<><RefreshCw className="spin"/><p>Preparando la última información respaldada…</p></>}
+        {error||payload?<><AlertTriangle/><p>{error || 'Todavía no hay una lectura completa respaldada.'}</p><button type="button" onClick={()=>void load()}><RefreshCw/> Reintentar</button></>:<><RefreshCw className="spin"/><p>Preparando la última información respaldada…</p></>}
       </div>
     </main>;
   }
