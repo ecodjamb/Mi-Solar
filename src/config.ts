@@ -1,4 +1,4 @@
-export const APP_VERSION = '8.81.15';
+export const APP_VERSION = '8.81.16';
 
 export const SESSION_POLICY = {
   idleMs: 24 * 60 * 60_000,

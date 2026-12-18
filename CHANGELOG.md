@@ -1,3 +1,7 @@
+# Mi Solar v8.81.16
+
+- Aguas vuelve a leer boletas en fotos y PDF por solicitud explícita. La captura completa campos vacíos; el usuario revisa y guarda en un paso separado.
+
 # Mi Solar v8.81.15
 
 - i.Solar queda como única fuente de telemetría de los inversores. WatchPower se retira tras quedar fuera de servicio el dongle de El Arrayán. Se preservan los registros históricos.

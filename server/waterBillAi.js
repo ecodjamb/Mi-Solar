@@ -75,8 +75,10 @@ export function reconcileWaterBill(extracted) {
   const previous = extracted.previousReadingM3 == null ? Number.NaN : Number(extracted.previousReadingM3);
   const current = extracted.currentReadingM3 == null ? Number.NaN : Number(extracted.currentReadingM3);
   const hasMeterPair = Number.isFinite(previous) && Number.isFinite(current) && current >= previous;
-  const warningsText = (extracted.warnings || []).join(' ').toLowerCase();
-  const inferenceWarning = /(inferid|se infiri|no aparece|no se observa|no se visualiza|sin lectura|falta.*lectura|rayita|guion)/i.test(warningsText);
+  // Missing invoice metadata is not evidence that the meter readings were inferred.
+  const inferenceWarning = (extracted.warnings || []).some((warning) =>
+    /lectura\s+(anterior|actual|del medidor)|lecturas\s+(anterior|actual|del medidor)|\blecturas?\s+(inferid|deducid)/i.test(warning)
+    && /(inferid|infiri|deduci|no (aparece|se observa|se visualiza|es legible)|sin lectura|falta|rayita|guion)/i.test(warning));
   const visibleEvidence = extracted.previousReadingVisible === true && extracted.currentReadingVisible === true
     && extracted.previousReadingDateVisible === true && extracted.currentReadingDateVisible === true;
   const modelAlreadyEstimated = extracted.readingStatus !== 'actual' || extracted.consumptionIsEstimated === true;
@@ -148,20 +150,28 @@ async function structuredVision(documents, prompt, schema, schemaName, maxTokens
   if (!key) throw Object.assign(new Error('La lectura inteligente todavía no está configurada.'), { status: 503 });
   const content = [
     { type: 'input_text', text: prompt },
-    ...documents.map((document) => document.mimeType === 'application/pdf'
+    ...documents.map((document) => validPdf(document)
       ? { type: 'input_file', filename: String(document.name || 'boleta-agua.pdf').slice(0, 180), file_data: document.dataUrl, detail: 'high' }
       : { type: 'input_image', image_url: document.dataUrl, detail: 'high' })
   ];
   const response = await fetch('https://api.openai.com/v1/responses', {
     method: 'POST',
+    signal: AbortSignal.timeout(45_000),
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: process.env.OPENAI_BILL_MODEL || 'gpt-5.4-mini', input: [{ role: 'user', content }], store: false,
       text: { format: { type: 'json_schema', name: schemaName, strict: true, schema } }, max_output_tokens: maxTokens
     })
+  }).catch((error) => {
+    throw Object.assign(new Error(error?.name === 'TimeoutError'
+      ? 'La lectura tardó demasiado.'
+      : 'No se pudo conectar con el servicio de lectura.'), { status: 502 });
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(`No fue posible analizar la imagen: ${payload?.error?.message || `OpenAI HTTP ${response.status}`}`), { status: response.status === 429 ? 429 : 502 });
+  if (!response.ok) {
+    const busy = response.status === 429;
+    throw Object.assign(new Error(busy ? 'El servicio de lectura está ocupado.' : 'El servicio no pudo leer este archivo.'), { status: busy ? 429 : 502 });
+  }
   const text = outputText(payload);
   if (!text) throw Object.assign(new Error('La IA no devolvió datos legibles.'), { status: 422 });
   try {

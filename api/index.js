@@ -24,7 +24,7 @@ import {
   deleteWaterBill, deleteWaterReading, openWaterPeriod, readWaterBillDocument, readWaterReadingPhoto, updateWaterReading,
   saveWaterBill, saveWaterReading, updateWaterSettings, waterDashboard
 } from '../server/waterCosts.js';
-import { validateWaterBillDocuments, validateWaterImages } from '../server/waterBillAi.js';
+import { extractWaterBill, validateWaterBillDocuments, validateWaterImages } from '../server/waterBillAi.js';
 import { appSessionStatus, changeAppPassword, loginApp, logoutApp, requireAppPermission, requireAppViewIfEnabled } from '../server/appAuth.js';
 import {
   auditISolarHistoryToday, disconnectProvider, downloadISolarDayArchive, forceISolarRealtimeNow, latestCanonical, listProviderAccounts, providerHistory, repairISolarHistoryToday, saveProviderCredentials,
@@ -524,7 +524,7 @@ export default async function handler(req, res) {
       } catch (cause) {
         archiveError = cause instanceof Error ? cause.message : 'No fue posible comprobar el archivo permanente.';
       }
-      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.15', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.16', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
     }
 
     if (method === 'POST' && route === 'automation/run') {
@@ -1181,6 +1181,13 @@ export default async function handler(req, res) {
       const sn = decodeURIComponent(utilityReminder[1]);
       if (!validDeviceReference(sn)) return sendJson(res, 400, { error: 'Referencia de instalación inválida.' });
       return sendJson(res, 200, { reminder: await updateUtilityBillReminder(sn, parseBody(req)) });
+    }
+
+    const waterBillExtract = route.match(/^devices\/([^/]+)\/water-bills\/extract$/);
+    if (method === 'POST' && waterBillExtract) {
+      await authorizeStoredData(req, true);
+      if (!validDeviceReference(decodeURIComponent(waterBillExtract[1]))) return sendJson(res, 400, { error: 'Referencia de instalación inválida.' });
+      return sendJson(res, 200, await extractWaterBill(parseBody(req).images));
     }
 
     const waterBillDocument = route.match(/^devices\/([^/]+)\/water-bills\/documents\/(\d+)$/);

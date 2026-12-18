@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { reconcileWaterBill, validateWaterBillDocuments } from '../server/waterBillAi.js';
+import { extractWaterBill, reconcileWaterBill, validateWaterBillDocuments } from '../server/waterBillAi.js';
 import { calculateWaterProjection, classifyWaterConsumption, deleteWaterReading, listWaterBills, normalizeWaterReadingM3, waterPeriodFromBill } from '../server/waterCosts.js';
 
 const waterUi = readFileSync(new URL('../src/components/WaterCostsPage.tsx', import.meta.url), 'utf8');
 const waterApi = readFileSync(new URL('../api/index.js', import.meta.url), 'utf8');
-assert.doesNotMatch(waterUi, /Confirmar cierre|Nuevo contador|water-bills\/extract|water-meter\/extract/);
+assert.doesNotMatch(waterUi, /Confirmar cierre|Nuevo contador|water-meter\/extract|importBillAutomatically/);
+const readBillUi = waterUi.slice(waterUi.indexOf('async function readBill()'), waterUi.indexOf('async function saveBill()'));
+assert.match(readBillUi, /water-bills\/extract/);
+assert.match(readBillUi, /setBillDraft/);
+assert.doesNotMatch(readBillUi, /saveBill\(|setBillImages\(|setBillOpen\(/);
+assert.match(waterUi, /onClick=\{\(\) => void readBill\(\)\}/);
+assert.match(waterApi, /waterBillExtract\[1\][\s\S]*?await extractWaterBill\(parseBody\(req\)\.images\)/);
 assert.match(waterUi, /Editar lectura/);
 assert.match(waterUi, /Borrar lectura/);
 assert.equal((waterUi.match(/\{readingActions\(reading\)\}/g) || []).length, 2, 'Usar las mismas acciones en lecturas vigentes y archivadas.');
@@ -72,6 +78,14 @@ const inferredReading = reconcileWaterBill({
 });
 assert.equal(inferredReading.readingStatus, 'estimated');
 assert.equal(inferredReading.previousReadingM3, null);
+const photoWithMissingMetadata = reconcileWaterBill({
+  periodStart: '2026-11-10', periodEnd: '2026-12-10', previousReadingM3: 150, currentReadingM3: 167,
+  previousReadingVisible: true, currentReadingVisible: true, previousReadingDateVisible: true, currentReadingDateVisible: true,
+  readingStatus: 'actual', consumptionIsEstimated: false,
+  warnings: ['No aparece el número de cliente ni la próxima lectura.'], chargeItems: []
+});
+assert.equal(photoWithMissingMetadata.readingStatus, 'actual');
+assert.equal(photoWithMissingMetadata.currentReadingM3, 167);
 assert.equal(inferredReading.currentReadingM3, null);
 
 const visiblePhotoReadings = classifyWaterConsumption({}, { extracted: {
@@ -141,6 +155,28 @@ assert.match(waterServer, /actual_close_date: latest\.period_end/);
 assert.match(waterServer, /period_id: current\.id/);
 assert.match(waterInterface, /Fecha vencida/);
 const realFetch = globalThis.fetch;
+const realKey = process.env.OPENAI_API_KEY;
+try {
+  process.env.OPENAI_API_KEY = 'testing-only';
+  const pdf = { name: 'cuenta.pdf', mimeType: '', dataUrl: 'data:application/pdf;base64,JVBERi0xLjQK' };
+  const photo = { name: 'cuenta.jpg', mimeType: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,/9j/2Q==' };
+  for (const [document, type, field] of [[pdf, 'input_file', 'file_data'], [photo, 'input_image', 'image_url']]) {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, 'https://api.openai.com/v1/responses');
+      const body = JSON.parse(options.body);
+      assert.equal(body.store, false);
+      const input = body.input[0].content[1];
+      assert.equal(input.type, type);
+      assert.equal(input[field], document.dataUrl);
+      return Response.json({ output_text: JSON.stringify({ amountClp: 18000, warnings: [] }) });
+    };
+    assert.equal((await extractWaterBill([document])).extracted.amountClp, 18000);
+  }
+} finally {
+  globalThis.fetch = realFetch;
+  if (realKey === undefined) delete process.env.OPENAI_API_KEY;
+  else process.env.OPENAI_API_KEY = realKey;
+}
 try {
   Object.assign(process.env, { SUPABASE_URL: 'https://example.invalid', SUPABASE_PUBLISHABLE_KEY: 'test', MISOLAR_DB_KEY: 'test' });
   globalThis.fetch = async (url) => {

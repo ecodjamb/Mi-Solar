@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Pencil,
   Save,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -168,10 +169,9 @@ function addDays(value: string, days: number) {
     .slice(0, 10);
 }
 function defaultBillDraft() {
-  const periodEnd = formatSiteDate();
   return {
-    billingMonth: periodEnd.slice(0, 7),
-    periodStart: addDays(periodEnd, -30),
+    billingMonth: "",
+    periodStart: "",
     periodEnd: "",
     issueDate: "",
     dueDate: "",
@@ -185,7 +185,7 @@ function defaultBillDraft() {
     amountClp: "",
     customerNumber: "",
     meterNumber: "",
-    meterBrand: "SENSUS",
+    meterBrand: "",
     meterModel: "",
     invoiceNumber: "",
     serviceAddress: "",
@@ -200,6 +200,22 @@ function defaultBillDraft() {
   };
 }
 type BillDraft = ReturnType<typeof defaultBillDraft>;
+type WaterBillSuggestions = Partial<Record<keyof BillDraft, string | number | null>> & { warnings?: string[] };
+function fillWaterBillDraft(current: BillDraft, extracted: WaterBillSuggestions): BillDraft {
+  const next = { ...current };
+  for (const field of Object.keys(current) as (keyof BillDraft)[]) {
+    const value = extracted[field];
+    if (field === "nextReadingDate" || field === "readingStatus" || current[field].trim() || value == null) continue;
+    if (field === "billingMonth") {
+      if (/^\d{4}-(0[1-9]|1[0-2])-01$/.test(String(value))) next[field] = String(value).slice(0, 7);
+    } else if (typeof value === "number" ? Number.isFinite(value) : typeof value === "string") {
+      next[field] = String(value);
+    }
+  }
+  if (current.readingStatus === "unavailable" && !current.previousReadingM3 && !current.currentReadingM3 &&
+      (extracted.readingStatus === "actual" || extracted.readingStatus === "estimated")) next.readingStatus = extracted.readingStatus;
+  return next;
+}
 function text(value: unknown) {
   return value == null ? "" : String(value);
 }
@@ -347,14 +363,14 @@ async function prepareBillDocument(file: File): Promise<WaterImage> {
     if (file.size > 2_800_000)
       throw new Error("El PDF debe pesar menos de 2,8 MB.");
     return {
-      name: file.name,
-      dataUrl: await toDataUrl(file),
+      name: file.name.toLowerCase().endsWith(".pdf") ? file.name : `${file.name}.pdf`,
+      dataUrl: await toDataUrl(file.slice(0, file.size, "application/pdf")),
       mimeType: "application/pdf",
       bytes: file.size,
     };
   }
-  if (!/^image\/(jpeg|png|webp)$/.test(file.type))
-    throw new Error("Selecciona una fotografía JPG, PNG o WebP, o un archivo PDF.");
+  if (!file.type.startsWith("image/") && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name))
+    throw new Error("Selecciona una fotografía o un archivo PDF.");
   return optimizeImage(file);
 }
 
@@ -375,6 +391,8 @@ export default function WaterCostsPage({
   const [editingBillId, setEditingBillId] = useState<number | null>(null);
   const [billChargeItems, setBillChargeItems] = useState<WaterCharge[]>([]);
   const [billBusy, setBillBusy] = useState(false);
+  const [billReading, setBillReading] = useState(false);
+  const [billNotice, setBillNotice] = useState<{ error?: boolean; text: string; warnings?: string[] } | null>(null);
   const [captureChooser, setCaptureChooser] = useState<
     "bill" | "reading" | null
   >(null);
@@ -696,6 +714,7 @@ export default function WaterCostsPage({
     if (!files?.length || billBusy) return;
     setBillBusy(true);
     setError("");
+    setBillNotice(null);
     setMessage("Optimizando páginas…");
     try {
       const selected = Array.from(files).slice(
@@ -711,18 +730,43 @@ export default function WaterCostsPage({
           "Las imágenes pesan demasiado en conjunto. Elimina una página o toma fotos más cercanas.",
         );
       setBillImages(next);
-      setMessage("Archivo adjunto. Completa los datos de la boleta y pulsa Guardar.");
+      setMessage("");
+      setBillNotice({ text: "Archivo adjunto. Pulsa Leer boleta o completa los datos a mano." });
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "No fue posible preparar las imágenes.",
-      );
+      setMessage("");
+      setBillNotice({ error: true, text: cause instanceof Error ? cause.message : "No fue posible preparar el archivo." });
     } finally {
       setBillBusy(false);
       if (billCameraInput.current) billCameraInput.current.value = "";
       if (billLibraryInput.current) billLibraryInput.current.value = "";
       if (billPdfInput.current) billPdfInput.current.value = "";
+    }
+  }
+
+  async function readBill() {
+    if (billBusy || !billImages.length) return;
+    setBillBusy(true);
+    setBillReading(true);
+    setBillNotice(null);
+    try {
+      const { extracted } = await api<{ extracted: WaterBillSuggestions }>(
+        `devices/${encodeURIComponent(deviceSn)}/water-bills/extract`,
+        { method: "POST", body: JSON.stringify({ images: billImages }) },
+      );
+      if (!Object.entries(extracted).some(([key, value]) =>
+        Object.hasOwn(billDraft, key) && key !== "readingStatus" && key !== "nextReadingDate" && value != null && value !== "")) {
+        throw new Error("No se pudieron identificar datos de la cuenta.");
+      }
+      setBillDraft((current) => fillWaterBillDraft(current, extracted));
+      setBillNotice({
+        text: "Revisa fechas, lecturas, consumo y monto antes de guardar. Los campos ya completados se conservaron.",
+        warnings: extracted.warnings?.slice(0, 6),
+      });
+    } catch (cause) {
+      setBillNotice({ error: true, text: `${cause instanceof Error ? cause.message : "No fue posible leer la boleta."} Puedes reintentar o completar los datos a mano.` });
+    } finally {
+      setBillReading(false);
+      setBillBusy(false);
     }
   }
 
@@ -753,6 +797,7 @@ export default function WaterCostsPage({
       setBillImages([]);
       setEditingBillId(null);
       setBillChargeItems([]);
+      setBillNotice(null);
       setBillOpen(false);
       const documentWarnings =
         saved.bill?.documentWarnings || saved.documentWarnings || [];
@@ -774,6 +819,8 @@ export default function WaterCostsPage({
   }
 
   function editBill(bill: WaterBill) {
+    if (billBusy) return;
+    setBillNotice(null);
     setBillDraft(draftFromBill(bill));
     setBillImages([]);
     setBillChargeItems(bill.chargeItems || []);
@@ -789,6 +836,7 @@ export default function WaterCostsPage({
     setBillImages([]);
     setEditingBillId(null);
     setBillChargeItems([]);
+    setBillNotice(null);
   }
 
   async function chooseReadingPhoto(files: FileList | null) {
@@ -976,7 +1024,7 @@ export default function WaterCostsPage({
         className="water-hidden-input"
         ref={billCameraInput}
         type="file"
-        accept="image/jpeg,image/png,image/webp"
+        accept="image/*"
         capture="environment"
         onChange={(event) => void chooseBillFiles(event.target.files)}
       />
@@ -984,7 +1032,7 @@ export default function WaterCostsPage({
         className="water-hidden-input"
         ref={billLibraryInput}
         type="file"
-        accept="image/jpeg,image/png,image/webp"
+        accept="image/*"
         multiple
         onChange={(event) => void chooseBillFiles(event.target.files)}
       />
@@ -1648,12 +1696,12 @@ export default function WaterCostsPage({
         <section className="panel water-bill-entry">
           <header>
             <div>
-              <small>{editingBillId ? "Corrección manual" : "Ingreso manual"}</small>
-              <h2>{editingBillId ? "Editar cuenta mensual" : "Subir cuenta de Aguas Cordillera"}</h2>
+              <small>{editingBillId ? "Corrección manual" : "Lectura y revisión"}</small>
+              <h2>{editingBillId ? "Editar cuenta mensual" : "Subir boleta de agua"}</h2>
               <p>
                 {editingBillId
                   ? "Corrige fechas, lecturas, consumo, total o datos de la cuenta. El documento original permanece guardado."
-                  : "Ingresa los datos de la boleta. Puedes adjuntar una foto o el PDF como respaldo."}
+                  : "Adjunta una foto o PDF para leer la boleta, o ingresa los datos a mano. Nada se guarda sin tu confirmación."}
               </p>
             </div>
             <button onClick={closeBillEditor} disabled={billBusy} aria-label="Cerrar">
@@ -1668,7 +1716,7 @@ export default function WaterCostsPage({
             >
               <Upload />{" "}
               {billBusy
-                ? "Guardando…"
+                ? "Procesando…"
                 : "Elegir o fotografiar boleta"}
             </button>
             <span>
@@ -1676,6 +1724,9 @@ export default function WaterCostsPage({
                 ? `${billImages.length} archivo(s) adjunto(s)`
                 : "Fotos: hasta 4 páginas · PDF: un archivo"}
             </span>
+            <button className="analyze" type="button" onClick={() => void readBill()} disabled={billBusy || !billImages.length}>
+              <Sparkles /> {billReading ? "Leyendo boleta…" : "Leer boleta"}
+            </button>
           </div>
           {billImages.length ? (
             <div className="water-upload-list">
@@ -1685,16 +1736,26 @@ export default function WaterCostsPage({
                   <b>{image.mimeType === "application/pdf" ? "Documento PDF" : `Página ${index + 1}`}</b>
                   <small>{image.name}</small>
                   <button
-                    onClick={() =>
+                    type="button"
+                    disabled={billBusy}
+                    aria-label={`Quitar ${image.name}`}
+                    onClick={() => {
+                      setBillNotice(null);
                       setBillImages((current) =>
                         current.filter((_, itemIndex) => itemIndex !== index),
-                      )
-                    }
+                      );
+                    }}
                   >
                     <X />
                   </button>
                 </span>
               ))}
+            </div>
+          ) : null}
+          {billReading || billNotice ? (
+            <div className={billNotice?.error ? "water-error" : "water-message"} style={{ display: "block", margin: "12px 0" }} role={billNotice?.error ? "alert" : "status"}>
+              {billReading ? "Leyendo el archivo sin guardar cambios…" : billNotice?.text}
+              {billNotice?.warnings?.length ? <ul>{billNotice.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul> : null}
             </div>
           ) : null}
             <div className="water-bill-form">
@@ -2021,7 +2082,7 @@ export default function WaterCostsPage({
               onClick={() => void saveBill()}
               disabled={billBusy}
             >
-              <Save /> {billBusy ? "Guardando…" : editingBillId ? "Guardar cambios" : "Guardar boleta"}
+              <Save /> {billReading ? "Leyendo boleta…" : billBusy ? "Procesando…" : editingBillId ? "Guardar cambios" : "Guardar boleta"}
             </button>
         </section>
       ) : null}
