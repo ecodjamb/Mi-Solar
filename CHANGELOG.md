@@ -1,3 +1,7 @@
+# Mi Solar v8.81.17
+
+- Pantalla 1 incorpora una conexión privada para consultar y controlar el circuito de piscina y las luces del techito de El Arrayán. La actualización no acciona equipos por sí sola ni agrega controles al monitor público.
+
 # Mi Solar v8.81.16
 
 - Aguas vuelve a leer boletas en fotos y PDF por solicitud explícita. La captura completa campos vacíos; el usuario revisa y guarda en un paso separado.

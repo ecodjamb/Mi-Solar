@@ -4,6 +4,7 @@ import { clearCookie, openSession, sessionCookie, SESSION_IDLE_MS } from '../ser
 import { archiveRows, readArchive, readArchiveSeries, rest, validDeviceReference } from '../server/archive.js';
 import { getTuyaDevice, getTuyaDeviceProfile, listTuyaDevices, sendTuyaCommand, tuyaConfiguration } from '../server/tuya.js';
 import { controlPoolCircuit, getPoolSolarAutomation, recordPoolManualCommand, runPoolSolarAutomations, savePoolSolarAutomation, setPoolControlMode } from '../server/poolSolarAutomation.js';
+import { authorizePantallaDomotics, pantallaDomoticsStatus, runPantallaDomotics } from '../server/pantallaDomotics.js';
 import { archiveTuyaRule, createTuyaRule, listTuyaRules, runDueTuyaRules, updateTuyaRule } from '../server/tuyaRules.js';
 import { parseInverterSettings } from '../server/isolarSettings.js';
 import {
@@ -524,7 +525,7 @@ export default async function handler(req, res) {
       } catch (cause) {
         archiveError = cause instanceof Error ? cause.message : 'No fue posible comprobar el archivo permanente.';
       }
-      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.16', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.17', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
     }
 
     if (method === 'POST' && route === 'automation/run') {
@@ -686,6 +687,11 @@ export default async function handler(req, res) {
       const success = await sendTuyaCommand(deviceId, String(code), value);
       if(success)await recordPoolManualCommand(deviceId,String(code),value,session.user?.id).catch(error=>console.warn('[pool/manual-override]',{message:String(error?.message||error)}));
       return sendJson(res, 200, { success, updatedAt: new Date().toISOString() });
+    }
+
+    if(route==='pantalla1/domotica'&&(method==='GET'||method==='POST')){
+      authorizePantallaDomotics(req.headers?.authorization);
+      return sendJson(res,200,method==='GET'?await pantallaDomoticsStatus():await runPantallaDomotics(parseBody(req).action));
     }
 
     const poolAutomation = route.match(/^sites\/(\d+)\/pool-automation$/);

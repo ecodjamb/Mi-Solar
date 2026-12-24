@@ -193,6 +193,19 @@ async function states(config){
   ]);
   return {a1_on:a1.on,a2_on:a2.on};
 }
+
+async function requirePanelContactor(config,kind,expected){
+  const current=await readTuyaBooleanState(config[`${kind}_device_id`],config[`${kind}_function_code`]);
+  if(!current.online||(expected!==undefined&&current.on!==expected)){
+    throw Object.assign(new Error('No se confirmó el estado del contactor; se detuvo la secuencia.'),{status:409});
+  }
+  return current.on;
+}
+
+export async function readPanelPoolState(config){
+  const [a1On,a2On]=await Promise.all([requirePanelContactor(config,'a1'),requirePanelContactor(config,'a2')]);
+  return {a1On,a2On};
+}
 async function runOne(config){
   const activeAutomation=poolActiveAutomation(config);if(!activeAutomation)return {siteId:config.site_id,skipped:'control_off'};
   const claimed=await db('claim',{site_id:config.site_id});if(!claimed)return {siteId:config.site_id,skipped:'locked'};
@@ -268,19 +281,36 @@ export async function setPoolControlMode(session,siteId,automation,mode){
   await db('event',{site_id:Number(siteId),event_key:crypto.randomUUID(),action:`Modo ${mode} · ${label}`,reason:mode==='manual'?'Secuencia manual iniciada y confirmada':mode==='automatic'?'Control automático exclusivo habilitado':'Control neutro: sin nuevas órdenes',initiated_by:'manual',success:true,a1_on:circuit?.a1On??current?.state?.a1_on??null,a2_on:circuit?.a2On??current?.state?.a2_on??null,details:{actor_user_id:session?.user?.id||null,automation,previous_mode:previousMode,new_mode:mode,mutually_exclusive:mode!=='off'}});
   return {ok:true,automation,mode,config:updated,circuit};
 }
-export async function controlPoolCircuit(session,siteId,action){
+export async function controlPoolCircuit(session,siteId,action,{panel=false}={}){
   const current=await getPoolSolarAutomation(siteId),config=current?.config;if(!config?.a1_device_id||!config?.a2_device_id){const error=new Error('Selecciona y guarda A1 y A2 antes de usar el control manual.');error.status=400;throw error}
+  if(panel&&(config.a1_device_id===config.a2_device_id||!config.a1_function_code||!config.a2_function_code||
+      ![config.a1_to_a2_delay_seconds,config.a2_to_a1_delay_seconds].every(value=>Number.isInteger(value)&&value>=10&&value<=30))){
+    throw Object.assign(new Error('El retardo no es compatible con el control de Pantalla 1.'),{status:409});
+  }
   const claimed=await db('claim',{site_id:Number(siteId)});if(!claimed){const error=new Error('La automatización está ejecutando otra acción. Espera unos segundos.');error.status=409;throw error}
   let d={a1_on:null,a2_on:null},runtime={...(claimed.runtime||{})};
   try{
-    d=await states(config);const until=new Date(Date.now()+config.manual_override_seconds*1000).toISOString();
+    if(panel){
+      const {a1On,a2On}=await readPanelPoolState(config);
+      d={a1_on:a1On,a2_on:a2On};
+    }else d=await states(config);
+    const until=new Date(Date.now()+config.manual_override_seconds*1000).toISOString();
     if(action==='start'){
       await notify(config,'circuit_started','👆 Piscina: ciclo manual iniciado','El usuario ordenó encender el flujo completo.').catch(()=>{});
       const a1WasOn=d.a1_on;if(!d.a1_on){await sendTuyaBooleanCommandConfirmed(config.a1_device_id,config.a1_function_code,true);d.a1_on=true;await event(config,'A1 ON','Encendido manual del circuito',null,d,true,{},'manual');await notify(config,'a1_on','💧 Bomba de agua encendida','A1 quedó confirmada ON por orden manual.').catch(()=>{});await sleep(config.a1_to_a2_delay_seconds*1000)}
+      if(panel&&!d.a2_on){
+        if(a1WasOn)await sleep(config.a1_to_a2_delay_seconds*1000);
+        await requirePanelContactor(config,'a1',true);
+      }
       if(!d.a2_on){await sendTuyaBooleanCommandConfirmed(config.a2_device_id,config.a2_function_code,true);d.a2_on=true;await event(config,'A2 ON','Encendido manual del circuito',null,d,true,{},'manual');await notify(config,'a2_on','🔥 Bomba de calor encendida','A2 quedó confirmada ON por orden manual.').catch(()=>{})}
       runtime={...runtime,manual_override_until:null,a1_started_by_automation:!a1WasOn,a2_started_at:new Date().toISOString(),manual_cycle_active:true,manual_hold_active:true};
     }else if(action==='stop'){
+      const a2WasOn=d.a2_on;
       if(d.a2_on){await sendTuyaBooleanCommandConfirmed(config.a2_device_id,config.a2_function_code,false);d.a2_on=false;await event(config,'A2 OFF','Apagado manual completo',null,d,true,{},'manual');await notify(config,'a2_off','🔥 Bomba de calor apagada','A2 quedó confirmada OFF por orden manual.').catch(()=>{});await sleep(config.a2_to_a1_delay_seconds*1000)}
+      if(panel&&d.a1_on){
+        if(!a2WasOn)await sleep(config.a2_to_a1_delay_seconds*1000);
+        await requirePanelContactor(config,'a2',false);
+      }
       if(d.a1_on){await sendTuyaBooleanCommandConfirmed(config.a1_device_id,config.a1_function_code,false);d.a1_on=false;await event(config,'A1 OFF','Apagado manual completo',null,d,true,{},'manual');await notify(config,'a1_off','💧 Bomba de agua apagada','A1 quedó confirmada OFF por orden manual.').catch(()=>{})}
       runtime={manual_override_until:until,cooldown_until:new Date(Date.now()+config.a2_cooldown_seconds*1000).toISOString(),manual_cycle_active:false,manual_hold_active:false};
     }else{const error=new Error('Acción manual inválida.');error.status=400;throw error}
