@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { controlPoolCircuit, getPoolSolarAutomation, readPanelPoolState } from './poolSolarAutomation.js';
+import { controlPanelPoolRelay, getPoolSolarAutomation, poolActiveAutomation } from './poolSolarAutomation.js';
 import { readTuyaBooleanState, sendTuyaBooleanCommandConfirmed } from './tuya.js';
 
 const SITE=2; // El Arrayán, the installation with the configured pool circuit.
@@ -22,20 +22,21 @@ export function lightBinding(env,config) {
 }
 
 export async function pantallaDomoticsStatus(env=process.env) {
-  const {config}=await getPoolSolarAutomation(SITE);
+  const {config,state}=await getPoolSolarAutomation(SITE);
   const poolConfigured=Boolean(config?.a1_device_id&&config?.a2_device_id&&config.a1_function_code&&config.a2_function_code&&config.a1_device_id!==config.a2_device_id);
   const light=lightBinding(env,config);
-  const [pool,lights]=await Promise.all([
-    poolConfigured?readPanelPoolState(config).catch(()=>null):null,
-    light?readTuyaBooleanState(light.id,light.code).then(state=>state.online?state.on:null).catch(()=>null):null,
+  const read=(id,code)=>readTuyaBooleanState(id,code).then(state=>state.online?state.on:null).catch(()=>null);
+  const [a1On,a2On,lights]=await Promise.all([
+    poolConfigured?read(config.a1_device_id,config.a1_function_code):null,
+    poolConfigured?read(config.a2_device_id,config.a2_function_code):null,
+    light?read(light.id,light.code):null,
   ]);
-  return {pool,lights,poolConfigured,lightConfigured:Boolean(light),startDelay:config?.a1_to_a2_delay_seconds??null,stopDelay:config?.a2_to_a1_delay_seconds??null};
+  return {actionVersion:2,siteId:SITE,pool:{a1On,a2On},lights,poolConfigured,lightConfigured:Boolean(light),automatic:Boolean(poolActiveAutomation(config,state)),startDelay:config?.a1_to_a2_delay_seconds??null,stopDelay:config?.a2_to_a1_delay_seconds??null};
 }
 
-export async function runPantallaDomotics(action,env=process.env) {
-  if(action==='pool-start'||action==='pool-stop'){
-    return controlPoolCircuit(null,SITE,action==='pool-start'?'start':'stop',{panel:true});
-  }
+export async function runPantallaDomotics(action,env=process.env,actionVersion) {
+  if(actionVersion!==2)throw error('Actualiza Pantalla 1 para usar los controles individuales.',409);
+  if(['pool-on','pool-off','heat-on','heat-off'].includes(action))return controlPanelPoolRelay(SITE,action);
   if(action!=='light-on'&&action!=='light-off')throw error('Acción no válida.',400);
   const {config}=await getPoolSolarAutomation(SITE);
   const light=lightBinding(env,config);

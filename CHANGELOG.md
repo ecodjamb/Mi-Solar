@@ -1,3 +1,7 @@
+# Mi Solar v8.81.18
+
+- Domótica de Pantalla 1 controla una sola carga por orden. El servidor comprueba el otro relé antes y después del retardo en los arranques y apagados que lo requieren; las órdenes combinadas de firmware anterior quedan rechazadas.
+
 # Mi Solar v8.81.17
 
 - Pantalla 1 incorpora una conexión privada para consultar y controlar el circuito de piscina y las luces del techito de El Arrayán. La actualización no acciona equipos por sí sola ni agrega controles al monitor público.

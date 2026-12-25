@@ -13,7 +13,9 @@ const pool={a1_device_id:'pump_1',a2_device_id:'pump_2'};
 assert.equal(lightBinding(env,pool),null);
 assert.equal(lightBinding({...env,PANTALLA1_TECHITO_DEVICE_ID:'pump_2',PANTALLA1_TECHITO_FUNCTION:'switch_1'},pool),null);
 assert.deepEqual(lightBinding({...env,PANTALLA1_TECHITO_DEVICE_ID:'relay_3',PANTALLA1_TECHITO_FUNCTION:'switch_2'},pool),{id:'relay_3',code:'switch_2'});
-await assert.rejects(()=>runPantallaDomotics('arbitrary-command',env),{status:400});
+await assert.rejects(()=>runPantallaDomotics('arbitrary-command',env,2),{status:400});
+await assert.rejects(()=>runPantallaDomotics('pool-start',env),{status:409});
+await assert.rejects(()=>runPantallaDomotics('pool-start',env,2),{status:400});
 
 const api=readFileSync(new URL('../api/index.js',import.meta.url),'utf8');
 const section=api.slice(api.indexOf("if(route==='pantalla1/domotica'"),api.indexOf('const poolAutomation ='));
@@ -28,7 +30,7 @@ Object.assign(process.env,{
 const config={site_id:2,a1_device_id:'pump_1',a2_device_id:'pump_2',a1_function_code:'switch',a2_function_code:'switch',
   a1_to_a2_delay_seconds:30,a2_to_a1_delay_seconds:30,a2_cooldown_seconds:300,manual_override_seconds:1800,
   push_preferences:{circuit_started:false,a1_on:false,a2_on:false,a2_off:false,a1_off:false,errors:false}};
-const relays={pump_1:false,pump_2:false};
+const relays={pump_1:false,pump_2:false};const online={pump_1:true,pump_2:true};
 let events=[],failAtPause=null;
 const realFetch=globalThis.fetch,realTimeout=globalThis.setTimeout;
 globalThis.setTimeout=(cb,delay,...args)=>{
@@ -50,22 +52,24 @@ globalThis.fetch=async(url,options)=>{
     relays[id]=JSON.parse(options.body).commands[0].value;
     events.push(`${id}:${relays[id]}`);return answer(true);
   }
-  return answer({online:true,status:[{code:'switch',value:relays[id]}]});
+  return answer({online:online[id],status:[{code:'switch',value:relays[id]}]});
 };
 try{
-  await runPantallaDomotics('pool-start',env);
-  assert.deepEqual(events,['pump_1:true','30s','pump_2:true']);
-  events=[];await runPantallaDomotics('pool-stop',env);
-  assert.deepEqual(events,['pump_2:false','30s','pump_1:false']);
-  events=[];failAtPause=()=>{relays.pump_1=false;};
-  await assert.rejects(()=>runPantallaDomotics('pool-start',env),{status:409});
-  assert.deepEqual(events,['pump_1:true','30s']);
-  events=[];failAtPause=()=>{relays.pump_2=true;};relays.pump_1=true;relays.pump_2=true;
-  await assert.rejects(()=>runPantallaDomotics('pool-stop',env),{status:409});
-  assert.deepEqual(events,['pump_2:false','30s']);assert.equal(relays.pump_1,true);
-  events=[];config.a1_to_a2_delay_seconds=5;
-  await assert.rejects(()=>runPantallaDomotics('pool-start',env),{status:409});
-  assert.deepEqual(events,[]);
+  const run=action=>runPantallaDomotics(action,env,2);
+  const blocked=async action=>{events=[];await assert.rejects(()=>run(action),{status:409});assert.deepEqual(events,[]);};
+  await blocked('heat-on');
+  await run('pool-on');assert.deepEqual(events,['pump_1:true']);
+  events=[];await run('heat-on');assert.deepEqual(events,['30s','pump_2:true']);
+  await blocked('pool-off');
+  await run('heat-off');assert.deepEqual(events,['pump_2:false']);
+  events=[];await run('pool-off');assert.deepEqual(events,['30s','pump_1:false']);
+  relays.pump_1=true;online.pump_2=false;await blocked('pool-off');online.pump_2=true;
+  failAtPause=()=>{relays.pump_1=false;};events=[];
+  await assert.rejects(()=>run('heat-on'),{status:409});assert.deepEqual(events,['30s']);
+  failAtPause=()=>{relays.pump_2=true;};relays.pump_1=true;events=[];
+  await assert.rejects(()=>run('pool-off'),{status:409});assert.deepEqual(events,['30s']);
+  failAtPause=null;relays.pump_2=false;config.a1_to_a2_delay_seconds=5;await blocked('heat-on');
+  config.control_mode='automatic';await blocked('pool-off');
 }finally{
   globalThis.fetch=realFetch;globalThis.setTimeout=realTimeout;
 }

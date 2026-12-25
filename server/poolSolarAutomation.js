@@ -206,6 +206,39 @@ export async function readPanelPoolState(config){
   const [a1On,a2On]=await Promise.all([requirePanelContactor(config,'a1'),requirePanelContactor(config,'a2')]);
   return {a1On,a2On};
 }
+
+const PANEL_RELAYS={
+  'pool-on':['a1',true], 'pool-off':['a1',false,'a2',false,'a2_to_a1_delay_seconds'],
+  'heat-on':['a2',true,'a1',true,'a1_to_a2_delay_seconds'], 'heat-off':['a2',false],
+};
+export async function controlPanelPoolRelay(siteId,action){
+  if(!Object.hasOwn(PANEL_RELAYS,action))throw Object.assign(new Error('Acción no válida.'),{status:400});
+  const [relay,on,interlock,required,delayKey]=PANEL_RELAYS[action];
+  const claimed=await db('claim',{site_id:Number(siteId)});
+  if(!claimed)throw Object.assign(new Error('Hay otra operación de piscina en curso.'),{status:409});
+  try{
+    const {config,state}=await getPoolSolarAutomation(siteId);
+    if(!config?.a1_device_id||!config?.a2_device_id||config.a1_device_id===config.a2_device_id||!config.a1_function_code||!config.a2_function_code){
+      throw Object.assign(new Error('El circuito de piscina no está configurado.'),{status:409});
+    }
+    if(poolActiveAutomation(config,state))throw Object.assign(new Error('Hay una automatización de piscina activa. Usa el control de Mi Solar.'),{status:409});
+    if(await requirePanelContactor(config,relay)===on)return {ok:true,action,changed:false};
+    if(interlock){
+      const message=action==='heat-on'?'Enciende primero la piscina.':'Apaga primero la bomba de calor.';
+      const assertInterlock=async()=>{try{await requirePanelContactor(config,interlock,required)}catch{throw Object.assign(new Error(message),{status:409});}};
+      const delay=Number(config[delayKey]);
+      if(!Number.isInteger(delay)||delay<10||delay>30)throw Object.assign(new Error('El retardo no es compatible con Pantalla 1.'),{status:409});
+      await assertInterlock();
+      await sleep(delay*1000);
+      await assertInterlock();
+      if(await requirePanelContactor(config,relay)===on)return {ok:true,action,changed:false};
+    }
+    const actual=await sendTuyaBooleanCommandConfirmed(config[`${relay}_device_id`],config[`${relay}_function_code`],on);
+    if(!actual.online||actual.on!==on)throw Object.assign(new Error('Tuya no confirmó la orden.'),{status:502});
+    await event(config,`${relay.toUpperCase()} ${on?'ON':'OFF'}`,'Orden individual confirmada desde Pantalla 1',null,{[`${relay}_on`]:on},true,{source:'pantalla1'},'manual').catch(()=>{});
+    return {ok:true,action,changed:true};
+  }finally{await db('release',{site_id:Number(siteId)})}
+}
 async function runOne(config){
   const activeAutomation=poolActiveAutomation(config);if(!activeAutomation)return {siteId:config.site_id,skipped:'control_off'};
   const claimed=await db('claim',{site_id:config.site_id});if(!claimed)return {siteId:config.site_id,skipped:'locked'};

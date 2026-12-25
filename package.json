@@ -1,6 +1,6 @@
 {
   "name": "mi-solar-v8-vercel",
-  "version": "8.81.17",
+  "version": "8.81.18",
   "private": true,
   "type": "module",
   "scripts": {
