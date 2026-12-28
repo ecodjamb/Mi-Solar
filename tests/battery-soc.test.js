@@ -183,6 +183,37 @@ assert.equal(e(cycleClosed).batteryEnergyCompletedCount,1);
 assert.equal(cycleClosed.energyComparison.completed[0].missingMinutes,20);
 assert.equal(socTelemetry(cycleClosed,DEFAULT_SOC,cycleClosed.time).batteryFloatBaseAt,new Date(cycleClosed.time).toISOString());
 
+// Replay the shape of the 27 December outage: last discharge 106 W, then
+// 18 h 45 min without samples, then consecutive 27.4 V / 0 A / 0 W readings.
+const beforeOutage = energyStep(firstFloat,10,26.5,-4,106);
+const firstRecovery = energyStep(beforeOutage,1135,27.4,0,0);
+assert.equal(firstRecovery.synchronization.at, beforeOutage.synchronization.at);
+assert.equal(firstRecovery.cycle.recoveryCandidate,true);
+assert.ok(e(firstRecovery).batteryEnergyGapEstimatedWh > 0);
+assert.ok(e(firstRecovery).batteryEnergySoc < 100);
+assert.equal(energyStep(firstRecovery,1135,27.4,0,0),null,'Un duplicado no confirma la recuperación');
+const secondRecovery = energyStep(JSON.parse(JSON.stringify(firstRecovery)),1140,27.4,0,0);
+assert.equal(secondRecovery.synchronization.reason,'float-after-telemetry-gap');
+assert.equal(secondRecovery.soc,100);
+assert.equal(e(secondRecovery).batteryEnergySoc,100);
+assert.equal(e(secondRecovery).batteryEnergyGapEstimatedWh,0);
+assert.equal(secondRecovery.energyComparison.completed[0].gapEstimatedWh,e(firstRecovery).batteryEnergyGapEstimatedWh);
+assert.equal(socTelemetry(secondRecovery,DEFAULT_SOC,secondRecovery.time).batteryFloatBaseAt,new Date(secondRecovery.time).toISOString());
+const steadyRecovery = energyStep(secondRecovery,1145,27.4,0,0);
+assert.equal(steadyRecovery.synchronizationCount,secondRecovery.synchronizationCount);
+assert.ok(e(energyStep(steadyRecovery,1150,26.5,-4,106)).batteryEnergySoc < 100);
+for (const [v,a,w] of [[27.4,1,-27],[27.4,0,20],[27.4,null,0],[27.3,0,0]]) {
+  const interrupted = energyStep(firstRecovery,1140,v,a,w);
+  assert.equal(interrupted.synchronizationCount,beforeOutage.synchronizationCount);
+  assert.equal(energyStep(interrupted,1145,27.4,0,0).synchronizationCount,beforeOutage.synchronizationCount);
+}
+const secondGap = energyStep(firstRecovery,1160,27.4,0,0);
+assert.equal(secondGap.synchronizationCount,beforeOutage.synchronizationCount);
+assert.equal(secondGap.cycle.recoveryCandidate,true);
+const gapEndsWithDischarge = energyStep(beforeOutage,1135,26.5,-4,106);
+const quietAfterReturn = energyStep(energyStep(gapEndsWithDischarge,1140,27.4,0,0),1145,27.4,0,0);
+assert.equal(quietAfterReturn.synchronizationCount,beforeOutage.synchronizationCount,'Si los datos vuelven en descarga, apagar una carga no acredita flotación');
+
 const after27W = energyStep(firstFloat,10,25,-1.08,27);
 const unknown = energyStep(after27W,20,25,null,null);
 assert.equal(e(unknown).batteryEnergyGapEstimatedWh,0,'Una muestra sin potencia no cierra el hueco');

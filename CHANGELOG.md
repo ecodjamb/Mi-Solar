@@ -1,3 +1,7 @@
+# Mi Solar v8.81.19
+
+- SOC Puerto Montt (motor 3.5.0): si tras un corte mayor al umbral de continuidad (16 min por defecto) las primeras dos muestras consecutivas están en flotación, con 0 A medidos y sin descarga, se confirma una base nueva al 100 % en la segunda muestra. Se conserva el ciclo anterior, incluido su descuento estimado por el corte; no se reescribe el historial.
+
 # Mi Solar v8.81.18
 
 - Domótica de Pantalla 1 controla una sola carga por orden. El servidor comprueba el otro relé antes y después del retardo en los arranques y apagados que lo requieren; las órdenes combinadas de firmware anterior quedan rechazadas.
