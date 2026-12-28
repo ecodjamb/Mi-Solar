@@ -1,4 +1,4 @@
-export const SOC_VERSION = '3.4.0';
+export const SOC_VERSION = '3.5.0';
 const legacyCurve = [[0,23],[5,23.8],[10,24.7],[15,25.15],[20,25.6],[30,25.85],[40,26],[50,26.1],[60,26.2],[70,26.35],[80,26.5],[90,26.7],[95,26.9],[100,27.2]];
 export const DEFAULT_SOC = Object.freeze({
   batteries: 6, series: 2, parallel: 3, individualAh: 150,
@@ -97,16 +97,23 @@ function floatCycle(previous, point, continuous, config) {
   // A 0 A reading caused by a load turning off is not a new full-charge event.
   const observedFloatTransition = continuous && point.stage === 'float' && ['bulk','absorption'].includes(previous.stage) && previous.power > 0;
   const recharged = discharged && !discharging && (old.recharged === true || chargingSamples >= 2 || observedFloatTransition);
-  const qualifies = inBand && tail;
-  const synchronized = qualifies && (!anchored || recharged);
-  const confirmed = qualifies && anchored && !discharged;
+  const qualifies = inBand && tail && !discharging;
+  // A new telemetry gap can hide the whole charge. Only the first two
+  // consecutive readings after the gap may establish this alternative anchor.
+  const recoveryConfirmed = anchored && qualifies && continuous &&
+    old.recoveryCandidate === true && point.source === previous.source;
+  const recoveryCandidate = anchored && qualifies && !continuous && !recharged;
+  const synchronized = qualifies && (!anchored || recharged || recoveryConfirmed);
+  const confirmed = qualifies && anchored && !discharged && !recoveryCandidate && !synchronized;
   const since = synchronized ? point.time : confirmed ? (continuous ? old.since ?? point.time : point.time) : null;
   const missing = !valid ? ['telemetry'] : [...(!inBand ? ['voltage'] : []), ...(!tail ? ['current'] : [])];
-  if (qualifies && discharged && !recharged) missing.push('recharge-evidence');
+  if (qualifies && discharged && !synchronized) missing.push('recharge-evidence');
   return {
     rule: FLOAT_RULE, locked: synchronized || (anchored && !discharged), since,
     discharged: synchronized ? false : discharged, chargingSamples: synchronized ? 0 : chargingSamples,
     recharged: synchronized ? false : recharged,
+    recoveryCandidate: !synchronized && recoveryCandidate,
+    recoveryConfirmed: synchronized && recoveryConfirmed,
     synchronized, minutes: since == null ? 0 : (point.time-since)/minute,
     phase: synchronized ? 'synchronized' : confirmed ? 'float-confirmed' : !valid ? 'insufficient'
       : point.current < -.05 ? 'discharging' : point.current > .05 ? 'charging' : point.resting ? 'rest' : 'insufficient',
@@ -321,6 +328,7 @@ export function nextSoc(previous, canonical, source, config = DEFAULT_SOC, now =
     calibration = new Date(time).toISOString();
     calibrationEvent = 'full';
     synchronization = { at: calibration, voltage, current, power, stage, evidence: cycle.evidence,
+      ...(cycle.recoveryConfirmed ? { reason: 'float-after-telemetry-gap' } : {}),
       pv: point.pv, load: point.load, grid: point.grid, floatMinutes: cycle.minutes };
     unobserved = false;
   }

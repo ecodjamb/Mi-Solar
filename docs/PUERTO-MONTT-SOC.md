@@ -24,6 +24,13 @@ controles de ambos sitios. El cálculo no consulta los proveedores ni envía ór
   no borra el saldo. El primer anclaje válido no requiere historial de recarga.
   Los anclajes previos de corriente distinta de cero se conservan en el historial,
   pero el cálculo actual espera una nueva referencia a 0 A.
+- Desde el motor 3.5.0, si ya existe una base y se pierde telemetría por más del
+  intervalo máximo (16 minutos por defecto), las dos primeras muestras válidas
+  de la misma fuente pueden volver a fijar 100 % si ambas están en la banda de
+  flotación, con 0 A medidos, sin descarga y separadas por un intervalo normal.
+  La primera no cambia la base; una muestra incompatible cancela la confirmación
+  y un segundo corte exige una nueva pareja. El nuevo ciclo empieza en la segunda
+  muestra, sin acreditar recarga retroactiva ni borrar el débito del ciclo cerrado.
 - Desde el 100 % se descuentan Ah de descarga y se suman Ah de carga con eficiencia
   del 99 %. No se redondea la corriente antes de integrar. Si falta el amperaje pero
   existe potencia DC de la batería, los Ah se estiman con el voltaje **nominal fijo** del
