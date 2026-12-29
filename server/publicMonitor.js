@@ -168,3 +168,21 @@ export async function publicMonitorSnapshot(now = new Date()) {
     sites
   };
 }
+
+/** Live browser polling: no history, forecast or provider sync. */
+export async function publicMonitorLiveSnapshot(now = new Date(), {
+  catalog = publicProviderCatalog, readLatest = latestCanonical, present = presentBatteryCanonical
+} = {}) {
+  const sites = await Promise.all((await catalog()).filter(site =>
+    site.providers?.some(item => item.enabled && item.provider === SOLAR_PROVIDER)
+  ).map(async site => {
+    const sample = await readLatest(site.id, SOLAR_PROVIDER, { latestOnly: true });
+    if (!hasMonitorTelemetry(sample, now)) return null;
+    return {
+      key: site.siteKey,
+      sampledAt: new Date(sampleTime(sample)).toISOString(),
+      realtime: sanitizeMonitorRealtime(await present(site.id, sample.canonical))
+    };
+  }));
+  return { readOnly: true, refreshAfterSeconds: 5, sites: sites.filter(Boolean) };
+}

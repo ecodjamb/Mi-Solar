@@ -1,3 +1,7 @@
+# Mi Solar v8.81.23
+
+- El monitor público permite elegir ESP32‑1, Mi Solar o Automático. Verifica la fuente seleccionada cada cinco segundos, mantiene el historial en su cadencia anterior y muestra cuándo no hay datos recientes en lugar de inventar ceros.
+
 # Mi Solar v8.81.22
 
 - ESP1 mantiene el flujo de cinco segundos. Supabase conserva un único dato vigente por instalación y un resumen privado por minuto (promedio, mínimo, máximo y recuento por métrica). La web y los monitores consultan el dato en vivo directamente en Supabase para evitar una llamada a Vercel cada cinco segundos. El archivo detallado previo queda intacto.

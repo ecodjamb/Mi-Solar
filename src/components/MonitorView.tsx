@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Expand, Minimize2, Monitor as MonitorIcon, RefreshCw, X } from 'lucide-react';
 import SimpleEnergyFlow from './SimpleEnergyFlow';
 import type { BatteryBank, InverterProfile } from './SimpleEnergyFlow';
@@ -52,12 +53,13 @@ function silkDisplayProfile(){
 
 export default function MonitorView({
   devices,selected,onSelect,clock,lastDataLabel,liveStatus,refreshing,onRefresh,onClose,
-  data,history,today,gridLabel,pvCount,outputPriority,batteryBank,inverterProfile,forecastTodayKwh
+  data,history,today,gridLabel,pvCount,outputPriority,batteryBank,inverterProfile,forecastTodayKwh,sourceControl,unavailableMessage
 }:{
   devices:Device[];selected:string;onSelect:(deviceSn:string)=>void;clock:string;
   lastDataLabel:string;liveStatus:string;refreshing:boolean;onRefresh:()=>void;onClose:()=>void;data:Realtime;history:HistoryRow[];
   today:DailyEnergy;gridLabel:string;pvCount:1|2;outputPriority:string|null;batteryBank:BatteryBank|null;
   inverterProfile:InverterProfile|null;forecastTodayKwh:number|null;
+  sourceControl?:ReactNode;unavailableMessage?:string;
 }){
   const wakeLockRef=useRef<WakeLockSentinelLike|null>(null);
   const mediaRef=useRef<HTMLAudioElement|null>(null);
@@ -178,7 +180,7 @@ export default function MonitorView({
 
   return <main className={`monitor-mode${displayProfile.silk?' is-silk':''}${displayProfile.wideSilk?' is-wide-silk':''}${displayProfile.echoShow11?' is-echo-show-11':''}`}>
     <header className="monitor-toolbar monitor-toolbar-minimal">
-      <div className="monitor-minimal-status" aria-live="polite"><i className={transmissionTone} aria-label={sampleAgeMinutes>10?'Transmisión atrasada':sampleAgeMinutes>6?'Transmisión en espera':'Transmisión al día'}/><strong>{clock}</strong><small>Último dato {lastDataLabel}</small><label className="monitor-compact-site"><span>Instalación</span><select value={selected} onChange={event=>onSelect(event.target.value)}>{devices.map(device=><option key={device.deviceSn} value={device.deviceSn}>{device.nickName||device.deviceSn}</option>)}</select></label></div>
+      <div className="monitor-minimal-status" aria-live="polite"><i className={transmissionTone} aria-label={sampleAgeMinutes>10?'Transmisión atrasada':sampleAgeMinutes>6?'Transmisión en espera':'Transmisión al día'}/><strong>{clock}</strong><small>Último dato {lastDataLabel}</small><label className="monitor-compact-site"><span>Instalación</span><select value={selected} onChange={event=>onSelect(event.target.value)}>{devices.map(device=><option key={device.deviceSn} value={device.deviceSn}>{device.nickName||device.deviceSn}</option>)}</select></label>{sourceControl}</div>
       <div className="monitor-actions">
         <button type="button" onClick={()=>void keepScreenAwake()} className={wakeState==='active'||wakeState==='media'?'is-active':''} title="Mantener la pantalla encendida"><MonitorIcon/><span>{wakeState==='active'?'Pantalla activa':wakeState==='media'?'Modo multimedia activo':wakeState==='unavailable'?'Toca para activar multimedia':'Mantener activa'}</span></button>
         <button type="button" onClick={onRefresh} disabled={refreshing} title="Actualizar el estado"><RefreshCw className={refreshing?'spin':''}/><span>Actualizar</span></button>
@@ -189,7 +191,7 @@ export default function MonitorView({
     {displayProfile.silk&&!fullscreen?<button type="button" className="monitor-silk-fullscreen" onClick={()=>void enterFullscreen()}><Expand/> Toca una vez para usar toda la pantalla</button>:null}
     <section className="monitor-stage">
       <div className="monitor-flow-column">
-        <SimpleEnergyFlow data={data} history={history} today={today} gridLabel={gridLabel} pvCountOverride={pvCount} liveStatus={liveStatus} hideHeader presentationMode outputPriorityOverride={outputPriority} batteryBank={batteryBank} inverterProfile={inverterProfile} daySolarPotentialKwh={forecastTodayKwh}/>
+        {unavailableMessage?<p className="monitor-source-unavailable" role="status">{unavailableMessage}</p>:<SimpleEnergyFlow data={data} history={history} today={today} gridLabel={gridLabel} pvCountOverride={pvCount} liveStatus={liveStatus} hideHeader presentationMode outputPriorityOverride={outputPriority} batteryBank={batteryBank} inverterProfile={inverterProfile} daySolarPotentialKwh={forecastTodayKwh}/>}
       </div>
     </section>
   </main>;
