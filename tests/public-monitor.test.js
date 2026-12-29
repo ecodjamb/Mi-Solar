@@ -24,9 +24,10 @@ assert.match(vercel,/"source": "\/monitor"[\s\S]*?"destination": "\/monitor\.htm
 assert.match(vercel,/"source": "\/monitor\/"[\s\S]*?"destination": "\/monitor\.html"/);
 assert.match(publicApp,/fetch\(['"]\/api\/public\/monitor['"]/);
 assert.match(publicApp,/credentials:['"]omit['"]/);
-assert.match(publicApp,/setInterval\(\(\)=>void load\(\),60_000\)/);
-assert.match(publicApp,/LIVE_INTERVAL_MS=5_000/);
-assert.match(publicApp,/setInterval\(tick,LIVE_INTERVAL_MS\)/);
+assert.match(publicApp,/HISTORY_REFRESH_INTERVAL_MS=300_000/);
+assert.match(publicApp,/setInterval\(resume,HISTORY_REFRESH_INTERVAL_MS\)/);
+assert.match(publicApp,/ISOLAR_CHECK_INTERVAL_MS=120_000/);
+assert.match(publicApp,/setInterval\(tick,ISOLAR_CHECK_INTERVAL_MS\)/);
 assert.match(publicApp,/espLive\.site\(profile\.key\)/);
 assert.match(publicApp,/useEsp1Live\(source!=='misolar'\)/);
 assert.match(publicApp,/source==='auto'&&!espSample/);
@@ -122,7 +123,7 @@ const fast=await publicMonitorLiveSnapshot(now,{
   readLatest:async(id,provider,opts)=>{fastReads.push([id,provider,opts]);return id===2?idle:complete;},
   present:async(_id,value)=>({...value,password:'no-publicar'})
 });
-assert.equal(fast.refreshAfterSeconds,5);
+assert.equal(fast.refreshAfterSeconds,120);
 assert.deepEqual(fastReads,[[2,'isolar',{latestOnly:true}],[3,'isolar',{latestOnly:true}]]);
 assert.deepEqual(fast.sites.map(item=>[item.key,item.realtime.acOutputActivePowerTotal]),[['site:2',0],['site:3',2065]]);
 assert.ok(fast.sites.every(item=>!('password' in item.realtime)&&!('history' in item)));

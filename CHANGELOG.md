@@ -1,3 +1,7 @@
+# Mi Solar v8.81.24
+
+- El monitor público comprueba si hay una nueva muestra respaldada de i.Solar cada dos minutos. ESP32-1 conserva los cinco segundos; el resumen histórico se consulta por separado cada cinco minutos.
+
 # Mi Solar v8.81.23
 
 - El monitor público permite elegir ESP32‑1, Mi Solar o Automático. Verifica la fuente seleccionada cada cinco segundos, mantiene el historial en su cadencia anterior y muestra cuándo no hay datos recientes en lugar de inventar ceros.
