@@ -27,7 +27,8 @@ type PublicMonitorPayload={
 };
 type MonitorSource='auto'|'esp1'|'misolar';
 type SavedLiveSite=Pick<PublicMonitorSite,'key'|'sampledAt'|'realtime'>;
-const LIVE_INTERVAL_MS=5_000;
+const ISOLAR_CHECK_INTERVAL_MS=120_000;
+const HISTORY_REFRESH_INTERVAL_MS=300_000;
 
 function sampleAgeMs(site:PublicMonitorSite){
   const parsed=Date.parse(String(site.sampledAt||site.realtime.currentTime||''));
@@ -101,8 +102,8 @@ export default function PublicMonitorApp(){
     document.title='Estado monitor · Mi Solar';
     void load();
     const clockTimer=window.setInterval(()=>setClock(formatClock()),1_000);
-    const refreshTimer=window.setInterval(()=>void load(),60_000);
     const resume=()=>{if(document.visibilityState==='visible')void load()};
+    const refreshTimer=window.setInterval(resume,HISTORY_REFRESH_INTERVAL_MS);
     document.addEventListener('visibilitychange',resume);
     window.addEventListener('online',resume);
     return()=>{
@@ -127,7 +128,7 @@ export default function PublicMonitorApp(){
     if(!preferSaved)return;
     const tick=()=>{if(document.visibilityState==='visible')void loadSavedLive()};
     tick();
-    const timer=window.setInterval(tick,LIVE_INTERVAL_MS);
+    const timer=window.setInterval(tick,ISOLAR_CHECK_INTERVAL_MS);
     document.addEventListener('visibilitychange',tick);
     window.addEventListener('online',tick);
     return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('online',tick)};

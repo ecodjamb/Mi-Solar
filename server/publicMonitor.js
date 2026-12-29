@@ -184,5 +184,5 @@ export async function publicMonitorLiveSnapshot(now = new Date(), {
       realtime: sanitizeMonitorRealtime(await present(site.id, sample.canonical))
     };
   }));
-  return { readOnly: true, refreshAfterSeconds: 5, sites: sites.filter(Boolean) };
+  return { readOnly: true, refreshAfterSeconds: 120, sites: sites.filter(Boolean) };
 }
