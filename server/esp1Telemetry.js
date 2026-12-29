@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { rest } from './archive.js';
+import { liveEsp1Sample } from './esp1Live.js';
 
 const queries = new Set(['QPIGS', 'QPIGS2', 'QPIRI', 'QMOD', 'QPIWS', 'QPI', 'QID', 'QVFW', 'QVFW2', 'QVFW3', 'QFLAG', 'QBOOT', 'QT', 'QDI', 'QET', 'QMCHGCR', 'QMUCHGCR', 'QOPM']);
 const metrics = ['gridVoltageV','gridFrequencyHz','outputVoltageV','outputFrequencyHz','outputApparentVA','outputActiveW','outputLoadPercent','busVoltageV','batteryVoltageV','batteryChargeA','batteryPercent','heatsinkTempC','pvInputA','pvInputV','batteryVoltageFromSccV','batteryDischargeA'];
@@ -33,10 +34,18 @@ export function esp1Row(body, device, now = Date.now()) {
 }
 
 export async function saveEsp1(row, write = rest) {
-  // Returning rows (rather than HTTP 204) also distinguishes a missing DB connection.
-  const result = await write('esp1_voltronic_samples?on_conflict=device_id,sample_id&select=sample_id', {
-    method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=representation' }, body: JSON.stringify(row)
+  if (!row?.sampled_at || !row?.installation) return {ok:true,duplicate:false,archived:false};
+  // Decode against the original capture time. The DB accepts a delayed
+  // replay in its historical minute without using it for the live display.
+  const sample=liveEsp1Sample(row,row.installation,Date.parse(row.sampled_at));
+  if (!sample) return {ok:true,duplicate:false,archived:false};
+  const result = await write('rpc/misolar_record_esp1_minute', {
+    method: 'POST', body: JSON.stringify({
+      p_installation:row.installation,p_sampled_at:row.sampled_at,
+      p_sample_id:`${row.device_id}:${row.sample_id}`,p_realtime:sample.realtime
+    })
   });
-  if (!Array.isArray(result)) throw Object.assign(new Error('Archivo ESP32-1 no disponible.'), { status: 503 });
-  return { ok: true, duplicate: result.length === 0 };
+  if (result?.ok!==true||result.archived!==true||typeof result.duplicate!=='boolean')
+    throw Object.assign(new Error('Archivo ESP32-1 no disponible.'), { status: 503 });
+  return {ok:true,duplicate:result.duplicate,archived:true};
 }

@@ -31,13 +31,19 @@ test('same ESP1 can move between sites without guessing site from its ID',()=>{
   assert.equal(esp1Row({...v35,site:'puerto-montt',kind:'location'},device),null);
 });
 test('stores idempotently without treating a storage outage as success',async()=>{
-  const row=esp1Row(valid,device);
+  const row=esp1Row({...valid,version:'v0.3.8',kind:'sample',site:'arrayan'},device);
   assert.equal((await saveEsp1(row,async(path,opts)=>{
-    assert.match(path,/on_conflict=device_id,sample_id/);
-    assert.match(opts.headers.Prefer,/ignore-duplicates/);
-    return [];
+    assert.equal(path,'rpc/misolar_record_esp1_minute');
+    const payload=JSON.parse(opts.body);
+    assert.equal(payload.p_installation,'arrayan');
+    assert.equal(payload.p_sample_id,`${device}:${valid.id}`);
+    assert.equal(payload.p_realtime.acOutputActivePowerTotal,950);
+    assert.ok(!Object.hasOwn(payload.p_realtime,'frames'));
+    return {ok:true,duplicate:true,archived:true};
   })).duplicate,true);
   await assert.rejects(saveEsp1(row,async()=>null),{status:503});
+  const clockless={...row,sampled_at:null};
+  assert.equal((await saveEsp1(clockless,async()=>assert.fail('Clockless data must not be assigned a minute'))).archived,false);
 });
 test('HTTP route rejects unauthorized and invalid samples before storage',async(t)=>{
   const token='f'.repeat(64);
@@ -46,7 +52,7 @@ test('HTTP route rejects unauthorized and invalid samples before storage',async(
   const oldEnv=Object.fromEntries(Object.keys(overrides).map(k=>[k,process.env[k]]));
   Object.assign(process.env,overrides);
   t.after(()=>{for(const [k,v] of Object.entries(oldEnv)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
-  const write=t.mock.method(globalThis,'fetch',async()=>new Response(JSON.stringify([{sample_id:valid.id}]),{status:201}));
+  const write=t.mock.method(globalThis,'fetch',async()=>new Response(JSON.stringify({ok:true,duplicate:false,archived:true}),{status:200}));
   async function request(authorization,body){
     const res={setHeader(){},end(value){this.body=JSON.parse(value);}};
     await handler({method:'POST',url:'/api/esp1/telemetry',headers:{authorization},body},res);
@@ -55,6 +61,6 @@ test('HTTP route rejects unauthorized and invalid samples before storage',async(
   assert.equal((await request('Bearer invalid',valid)).statusCode,401);
   assert.equal((await request('Bearer '+token,{...valid,device:'aaaaaaaaaaaa'})).statusCode,400);
   assert.equal(write.mock.callCount(),0);
-  assert.deepEqual((await request('Bearer '+token,valid)).body,{ok:true,duplicate:false});
+  assert.deepEqual((await request('Bearer '+token,{...valid,version:'v0.3.8',kind:'sample',site:'arrayan'})).body,{ok:true,duplicate:false,archived:true});
   assert.equal(write.mock.callCount(),1);
 });

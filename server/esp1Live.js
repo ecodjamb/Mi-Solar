@@ -42,9 +42,22 @@ export function liveEsp1Sample(row,site,now=Date.now()){
 export async function esp1LiveFeed(now=Date.now(),read=rest){
   const floor=encodeURIComponent(new Date(now-ESP1_LIVE_MS).toISOString());
   const ceiling=encodeURIComponent(new Date(now+2500).toISOString());
-  const entries=await Promise.all(ESP1_SITES.map(async site=>{
-    const rows=await read(`esp1_voltronic_samples?installation=eq.${site}&sampled_at=gte.${floor}&sampled_at=lte.${ceiling}&select=installation,sampled_at,frames,decoded&order=sampled_at.desc&limit=3`);
-    return [site,(rows||[]).map(row=>liveEsp1Sample(row,site,now)).find(Boolean)||null];
-  }));
+  const rows=await read(`esp1_live_latest?sampled_at=gte.${floor}&sampled_at=lte.${ceiling}&select=installation,sampled_at,realtime&limit=2`);
+  const entries=ESP1_SITES.map(site=>{
+    const row=(rows||[]).find(row=>row.installation===site&&row.realtime?.telemetrySource==='esp1');
+    return [site,row?{sampledAt:row.sampled_at,realtime:row.realtime}:null];
+  });
   return {source:'esp1',refreshAfterSeconds:5,sites:Object.fromEntries(entries)};
+}
+
+export function esp1PublicConfig(env=process.env){
+  const key=env.SUPABASE_PUBLISHABLE_KEY?.trim();
+  const origin=env.SUPABASE_URL?.trim()?.replace(/\/$/,'');
+  if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(origin||'')||!key)return {direct:false};
+  let anonJwt=false;
+  if(/^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(key)){
+    try {anonJwt=JSON.parse(Buffer.from(key.split('.')[1],'base64url').toString()).role==='anon';} catch {}
+  }
+  if(!anonJwt&&!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))return {direct:false};
+  return {direct:true,url:`${origin}/rest/v1/esp1_live_latest?select=installation,sampled_at,realtime&limit=2`,key};
 }
