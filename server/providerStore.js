@@ -922,10 +922,11 @@ export async function syncEnabledProviders({ onlyProvider = null, minimumSeconds
   return results;
 }
 
-export async function latestCanonical(siteId, provider) {
+export async function latestCanonical(siteId, provider, { latestOnly = false } = {}) {
   assertProvider(provider);
   const current = await providerDb('latest', { site_id: siteId, provider });
   if (current?.canonical && evaluateEnergyBalance(current.canonical).status !== 'inconsistent') return current;
+  if (latestOnly) return null;
   // También depura muestras guardadas antes de que existiera
   // quality.energy_balance, independientemente del proveedor.
   // Se buscan solo seis horas para mantener esta lectura liviana y se devuelve

@@ -38,7 +38,7 @@ import { createUser, listUsers, resetUserPassword, revokeUserSessions, updateUse
 import { createAllowance, createExpenseMovement, createLoan, endAllowance, familyDashboard, generateAllowanceObligations, readFinancialAttachment, recordLoanPayment, reviewExpenseMovement, reviewLoan, reviewLoanPayment, shareExpenseAccount, updateAllowance, updateExpenseMovement, voidExpenseMovement } from '../server/familyFinance.js';
 import { extractFinancialReceipt } from '../server/financialReceiptAi.js';
 import { runAiChat } from '../server/aiChat.js';
-import { publicMonitorSnapshot } from '../server/publicMonitor.js';
+import { publicMonitorLiveSnapshot, publicMonitorSnapshot } from '../server/publicMonitor.js';
 import { authorizedAlexaWidgetRequest, readAlexaWidgetSnapshot } from '../server/alexaWidget.js';
 import { authorizeEsp1, esp1Row, saveEsp1 } from '../server/esp1Telemetry.js';
 import { esp1LiveFeed, esp1PublicConfig } from '../server/esp1Live.js';
@@ -230,6 +230,12 @@ export default async function handler(req, res) {
     if (method === 'GET' && route === 'public/monitor') {
       return sendJson(res, 200, await publicMonitorSnapshot(), {
         'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=240',
+        'X-Content-Type-Options': 'nosniff'
+      });
+    }
+    if (method === 'GET' && route === 'public/monitor/live') {
+      return sendJson(res, 200, await publicMonitorLiveSnapshot(), {
+        'Cache-Control': 'public, s-maxage=4',
         'X-Content-Type-Options': 'nosniff'
       });
     }
@@ -548,7 +554,7 @@ export default async function handler(req, res) {
       } catch (cause) {
         archiveError = cause instanceof Error ? cause.message : 'No fue posible comprobar el archivo permanente.';
       }
-      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.22', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.23', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
     }
 
     if (method === 'POST' && route === 'automation/run') {

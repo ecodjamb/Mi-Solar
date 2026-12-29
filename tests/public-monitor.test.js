@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { freshestSavedSample, sanitizeMonitorHistory, sanitizeMonitorRealtime } from '../server/publicMonitor.js';
+import { freshestSavedSample, publicMonitorLiveSnapshot, sanitizeMonitorHistory, sanitizeMonitorRealtime } from '../server/publicMonitor.js';
 
 const main=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
 const monitorEntry=readFileSync(new URL('../src/monitor.tsx',import.meta.url),'utf8');
@@ -25,6 +25,12 @@ assert.match(vercel,/"source": "\/monitor\/"[\s\S]*?"destination": "\/monitor\.h
 assert.match(publicApp,/fetch\(['"]\/api\/public\/monitor['"]/);
 assert.match(publicApp,/credentials:['"]omit['"]/);
 assert.match(publicApp,/setInterval\(\(\)=>void load\(\),60_000\)/);
+assert.match(publicApp,/LIVE_INTERVAL_MS=5_000/);
+assert.match(publicApp,/setInterval\(tick,LIVE_INTERVAL_MS\)/);
+assert.match(publicApp,/espLive\.site\(profile\.key\)/);
+assert.match(publicApp,/useEsp1Live\(source!=='misolar'\)/);
+assert.match(publicApp,/source==='auto'&&!espSample/);
+assert.match(api,/public\/monitor\/live[\s\S]*?s-maxage=4/);
 assert.match(publicApp,/15\*60_000/);
 assert.doesNotMatch(publicApp,/fetchWeather/);
 assert.doesNotMatch(publicApp,/peerSummary/);
@@ -110,6 +116,16 @@ assert.equal((await freshestSavedSample(site,now,{
   readHistory:async () => [idle]
 })).sample,idle,'recover a usable i.Solar sample when its newest row is incomplete');
 assert.equal(await freshestSavedSample(site,now,{readLatest:async () => partial,readHistory:async () => []}),null);
+const fastReads=[];
+const fast=await publicMonitorLiveSnapshot(now,{
+  catalog:async()=>[ {...site,siteKey:'site:2'}, {...site,id:3,siteKey:'site:3'}, {id:4,providers:[]} ],
+  readLatest:async(id,provider,opts)=>{fastReads.push([id,provider,opts]);return id===2?idle:complete;},
+  present:async(_id,value)=>({...value,password:'no-publicar'})
+});
+assert.equal(fast.refreshAfterSeconds,5);
+assert.deepEqual(fastReads,[[2,'isolar',{latestOnly:true}],[3,'isolar',{latestOnly:true}]]);
+assert.deepEqual(fast.sites.map(item=>[item.key,item.realtime.acOutputActivePowerTotal]),[['site:2',0],['site:3',2065]]);
+assert.ok(fast.sites.every(item=>!('password' in item.realtime)&&!('history' in item)));
 assert.match(publicApp,/Todavía no hay una lectura completa respaldada/);
 
 const history=sanitizeMonitorHistory({currentTime:'2026-11-16T15:00:00.000Z',pvInputPower1:1000,aggregateHours:1,secret:'no-publicar'});
