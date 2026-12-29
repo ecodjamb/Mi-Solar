@@ -1,3 +1,7 @@
+# Mi Solar v8.81.21
+
+- Inicio y Monitor muestran la última muestra de ESP1 cada cinco segundos cuando existe para la instalación elegida. Al caducar vuelve a i.Solar; históricos, SOC de Puerto Montt y automatizaciones conservan sus fuentes.
+
 # Mi Solar v8.81.20
 
 - Recibe telemetría autenticada del ESP32-1 en el archivo paralelo por instalación, sin sustituir i.Solar ni cambiar las automatizaciones.

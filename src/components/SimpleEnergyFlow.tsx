@@ -262,10 +262,14 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
   const pvCount = pvCountOverride??detectPvCount(data, history);
   const batteryStatus = charge > discharge ? `Cargando ${watts(charge)}` : discharge > 0 ? `Entregando ${watts(discharge)}` : 'En espera';
   const isGenerator=gridLabel==='Generador';
-  const gridStatus = isGenerator?(grid>0?'Generador encendido':'Generador detenido'):(grid < 0 ? 'Exportando' : grid > 0 ? 'Importando' : 'Sin intercambio');
+  const espSource=data.telemetrySource==='esp1';
+  const gridUnknown=espSource&&typeof data.gridPowerInputActiveTotal!=='number';
+  const pv1Known=!espSource||typeof data.pvInputPower1==='number';
+  const pv2Known=!espSource||typeof data.pvInputPower2==='number';
+  const gridStatus = gridUnknown?'Potencia no medida':isGenerator?(grid>0?'Generador encendido':'Generador detenido'):(grid < 0 ? 'Exportando' : grid > 0 ? 'Importando' : 'Sin intercambio');
   const inverterMetrics = inverterFlowMetrics(data);
   const inverterPower = inverterMetrics.processedPowerW;
-  const solarStatus = pvCount === 2 ? `PV1 ${watts(p1)} · PV2 ${watts(p2)}` : 'Un MPPT detectado';
+  const solarStatus = pvCount === 2 ? `PV1 ${pv1Known?watts(p1):'—'} · PV2 ${pv2Known?watts(p2):'—'}${espSource&&(pv1Known!==pv2Known)?' · parcial':''}` : 'Un MPPT detectado';
   const measurement = (keys: string[], digits: number, unit: string, fallback: number | null = null) => {
     const found = firstNumberWithSource(data, keys);
     const value = found.key ? found.value : fallback;
@@ -332,10 +336,10 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
   ];
 
   const gridDetails: Detail[] = [
-    { label: 'Potencia efectiva', value: watts(Math.abs(grid)) },
-    { label: 'Lectura bruta', value: watts(Math.abs(rawGrid)) },
-    { label: 'Uso efectivo (0/1)', value: gridState.status===null?'Inferido':String(gridState.status) },
-    { label: 'Parámetro de estado', value: gridState.source },
+    { label: 'Potencia efectiva', value: gridUnknown?'No disponible':watts(Math.abs(grid)) },
+    { label: 'Lectura bruta', value: gridUnknown?'No disponible':watts(Math.abs(rawGrid)) },
+    { label: 'Uso efectivo (0/1)', value: gridUnknown?'No medido':gridState.status===null?'Inferido':String(gridState.status) },
+    { label: 'Parámetro de estado', value: gridUnknown?'No disponible':gridState.source },
     { label: 'Sentido', value: gridStatus },
     { label: 'Voltaje', value: measurement(['gridVoltage','gridVoltageR','acInputVoltageR','acInputVoltage','utilityVoltage'], 1, 'V') },
     { label: 'Frecuencia', value: measurement(['gridFrequency','acInputFrequency','utilityFrequency'], 1, 'Hz') },
@@ -381,7 +385,7 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
   return <section className={`panel simple-flow-panel${hideHeader?' is-headerless':''}${presentationMode?' is-monitor-presentation':''}`}>
     {!hideHeader?<header className="section-head"><div><small>{historical?'Flujo histórico':'Flujo instantáneo'}</small><h2>{historical?dateLabel:'Tu sistema ahora'}</h2></div><span className={`status-dot ${liveStatus==='En línea'?'is-fresh':'is-stale'}`}>{historical?'Sin animación':liveStatus}</span></header>:null}
     <div className="simple-energy-flow">
-      <Node className="simple-solar" icon={PanelsTopLeft} title={pvCount === 2 ? 'Paneles · PV1 + PV2' : 'Paneles'} value={watts(solar)} status={solarStatus} accumulated={<><span>Hoy: {kwh(today.solar)} · PV1 {kwh(today.pv1)}{pvCount === 2 ? ` · PV2 ${kwh(today.pv2)}` : ''}</span>{daySolarPotentialKwh!=null?<small>Producción prevista hoy: <b>{kwh(daySolarPotentialKwh)}</b></small>:null}</>} details={solarDetails}/>
+      <Node className="simple-solar" icon={PanelsTopLeft} title={pvCount === 2 ? 'Paneles · PV1 + PV2' : 'Paneles'} value={pv1Known||(pvCount===2&&pv2Known)?watts(solar):'—'} status={solarStatus} accumulated={<><span>Hoy: {kwh(today.solar)} · PV1 {kwh(today.pv1)}{pvCount === 2 ? ` · PV2 ${kwh(today.pv2)}` : ''}</span>{daySolarPotentialKwh!=null?<small>Producción prevista hoy: <b>{kwh(daySolarPotentialKwh)}</b></small>:null}</>} details={solarDetails}/>
       <Node className={`simple-battery${presentationMode ? '' : ' is-home-battery'}${estimatedSoc ? ' has-precise-soc' : ''}${socTone ? ` soc-tone-${socTone}` : ''}`}
         indicator={<BatterySocIcon soc={soc}/>} title="Batería" showTitle={presentationMode} value={socLabel}
         subtitle={presentationMode ? batteryEnergyLabel : undefined}
@@ -404,7 +408,7 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
         <FlowDetails title="Inversor" details={inverterDetails}/>
       </article>
       <Node className="simple-house" icon={House} title="Consumo de la casa" value={watts(load)} status="Consumo instantáneo" accumulated={`Acumulado hoy: ${kwh(today.load)}`} details={houseDetails}/>
-      <Node className="simple-grid" icon={RadioTower} title={isGenerator?'Generador de respaldo':`${gridLabel} · estado 1`} value={watts(Math.abs(grid))} status={gridStatus} accumulated={isGenerator?`Hoy: aporte del generador ${kwh(today.gridImport)}`:`Hoy: importado activo ${kwh(today.gridImport)} · exportado ${kwh(today.gridExport)}`} details={gridDetails}/>
+      <Node className="simple-grid" icon={RadioTower} title={isGenerator?'Generador de respaldo':gridUnknown?'Desde la red':`${gridLabel} · estado 1`} value={gridUnknown?'—':watts(Math.abs(grid))} status={gridStatus} accumulated={isGenerator?`Hoy: aporte del generador ${kwh(today.gridImport)}`:`Hoy: importado activo ${kwh(today.gridImport)} · exportado ${kwh(today.gridExport)}`} details={gridDetails}/>
       <svg className="simple-flow-lines" viewBox="0 0 1000 620" preserveAspectRatio="none" aria-hidden="true">
         <path className={`sf-line sf-solar ${!historical&&solar > 5 ? 'active' : ''}`} d="M270 145 C390 145 410 270 480 300"/>
         <path className={`sf-line sf-battery ${!historical&&Math.max(charge, discharge) > 5 ? 'active' : ''}`} d={charge > discharge ? "M480 325 C410 355 390 485 270 485" : "M270 485 C390 485 410 355 480 325"}/>
