@@ -1,0 +1,50 @@
+import { rest } from './archive.js';
+
+export const ESP1_LIVE_MS = 25_000;
+export const ESP1_SITES = ['arrayan','puerto-montt'];
+const bounded = (value,min,max) => Number.isFinite(value) && value>=min && value<=max;
+const readTriplet = fields => {
+  if (fields.length!==3 || !fields.every(x=>/^\d{1,5}(?:\.\d{1,3})?$/.test(x))) return null;
+  const [amps,volts,watts]=fields.map(Number);
+  return bounded(amps,0,500)&&bounded(volts,0,800)&&bounded(watts,0,50_000) ? {amps,volts,watts} : null;
+};
+const tokens = value => typeof value==='string' && value.trim() ? value.trim().split(/ +/) : [];
+
+export function liveEsp1Sample(row,site,now=Date.now()){
+  if (!ESP1_SITES.includes(site)||row?.installation!==site) return null;
+  const stamp=Date.parse(row.sampled_at||'');
+  if (!Number.isFinite(stamp)||stamp>now+2500||now-stamp>ESP1_LIVE_MS) return null;
+  const d=row.decoded||{};
+  if (!bounded(d.outputActiveW,0,50_000)||!bounded(d.batteryVoltageV,5,120)) return null;
+  const data={currentTime:new Date(stamp).toISOString(),telemetrySource:'esp1',acOutputActivePowerTotal:d.outputActiveW,batteryVoltage:d.batteryVoltageV};
+  for(const [out,key,min,max] of [
+    ['acOutputApparentPowerTotal','outputApparentVA',0,60_000],['acOutputVoltage','outputVoltageV',0,300],
+    ['acOutputFrequency','outputFrequencyHz',0,70],['gridVoltage','gridVoltageV',0,300],
+    ['gridFrequency','gridFrequencyHz',0,70],['inverterTemperature','heatsinkTempC',-40,150]
+  ]) if(bounded(d[key],min,max)) data[out]=d[key];
+  if(bounded(d.batteryChargeA,0,999)) data.batteryChargingPower=d.batteryChargeA*d.batteryVoltageV;
+  if(bounded(d.batteryDischargeA,0,999)) data.batteryDischargingPower=d.batteryDischargeA*d.batteryVoltageV;
+  if(site==='arrayan'&&bounded(d.batteryPercent,0,100)) data.batteryCapacity=d.batteryPercent;
+  if(/^[A-Z]$/.test(row.frames?.QMOD||''))data.workMode=row.frames.QMOD;
+  const base=tokens(row.frames?.QPIGS), dual=tokens(row.frames?.QPIGS2);
+  const first=dual.length===6&&readTriplet(dual.slice(0,3));
+  const second=dual.length===6&&readTriplet(dual.slice(3,6));
+  const pv1=first&&second?first:readTriplet([base[12],base[13],base[19]]);
+  const pv2=first&&second?second:dual.length===9&&dual[0]==='1'&&/^1[01]{7}$/.test(dual[8])
+    ? readTriplet([dual[3],dual[2],dual[4]]) : null;
+  if(pv1)Object.assign(data,{pvInputPower1:pv1.watts,pvInputVoltage1:pv1.volts,pvInputCurrent1:pv1.amps});
+  if(site==='arrayan'&&pv2)Object.assign(data,{pvInputPower2:pv2.watts,pvInputVoltage2:pv2.volts,pvInputCurrent2:pv2.amps});
+  // No grid watts in this PI30 reply. Never expose raw frames or the Voltronic
+  // SOC as the Puerto Montt energy-model SOC in the public response.
+  return {sampledAt:data.currentTime,realtime:data};
+}
+
+export async function esp1LiveFeed(now=Date.now(),read=rest){
+  const floor=encodeURIComponent(new Date(now-ESP1_LIVE_MS).toISOString());
+  const ceiling=encodeURIComponent(new Date(now+2500).toISOString());
+  const entries=await Promise.all(ESP1_SITES.map(async site=>{
+    const rows=await read(`esp1_voltronic_samples?installation=eq.${site}&sampled_at=gte.${floor}&sampled_at=lte.${ceiling}&select=installation,sampled_at,frames,decoded&order=sampled_at.desc&limit=3`);
+    return [site,(rows||[]).map(row=>liveEsp1Sample(row,site,now)).find(Boolean)||null];
+  }));
+  return {source:'esp1',refreshAfterSeconds:5,sites:Object.fromEntries(entries)};
+}

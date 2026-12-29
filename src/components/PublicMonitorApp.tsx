@@ -5,6 +5,7 @@ import type { Device, HistoryRow, Realtime } from '../types';
 import { dailyEnergy, formatClock, formatDate, inverterOutputPriority } from '../utils/energy';
 import { ARRAYAN_BATTERY_BANK, ARRAYAN_INVERTER } from '../utils/equipmentElectrical';
 import { siteProfile } from '../utils/site';
+import { presentEsp1, useEsp1Live } from '../utils/esp1Live';
 
 type PublicMonitorSite={
   id:number;
@@ -31,6 +32,7 @@ function sampleAgeMs(site:PublicMonitorSite){
 }
 
 export default function PublicMonitorApp(){
+  const espLive=useEsp1Live(true);
   const [payload,setPayload]=useState<PublicMonitorPayload|null>(null);
   const [selected,setSelected]=useState(()=>{try{return localStorage.getItem('miSolarPublicMonitorSite')||''}catch{return ''}});
   const [clock,setClock]=useState(()=>formatClock());
@@ -50,7 +52,7 @@ export default function PublicMonitorApp(){
         setPayload(next);
         setError('');
         setSelected(current=>{
-          const valid=next.sites.some(site=>site.key===current&&site.available);
+          const valid=next.sites.some(site=>site.key===current);
           const fallback=next.sites.find(site=>site.available)?.key||next.sites[0]?.key||'';
           return valid?current:fallback;
         });
@@ -83,8 +85,9 @@ export default function PublicMonitorApp(){
 
   useEffect(()=>{if(selected)try{localStorage.setItem('miSolarPublicMonitorSite',selected)}catch{/* El monitor también funciona en navegación privada. */}},[selected]);
 
-  const site=payload?.sites.find(item=>item.key===selected&&item.available)||payload?.sites.find(item=>item.available);
-  const devices=useMemo<Device[]>(()=>payload?.sites.filter(item=>item.available).map(item=>({deviceSn:item.key,nickName:item.name,onlineStatus:sampleAgeMs(item)<=15*60_000?1:0}))||[],[payload]);
+  const site=payload?.sites.find(item=>item.key===selected)||payload?.sites.find(item=>item.available);
+  const espSample=site?espLive.site(site.key):null;
+  const devices:Device[]=payload?.sites.map(item=>({deviceSn:item.key,nickName:item.name,onlineStatus:espLive.site(item.key)||sampleAgeMs(item)<=15*60_000?1:0}))||[];
   const profile=siteProfile(site?.name||'');
   const today=useMemo(()=>({...dailyEnergy(site?.history||[]),date:payload?.date||''}),[site?.history,payload?.date]);
 
@@ -96,19 +99,19 @@ export default function PublicMonitorApp(){
     </main>;
   }
 
-  const liveStatus=sampleAgeMs(site)<=15*60_000?'En línea':'Dato atrasado';
+  const liveStatus=espSample||sampleAgeMs(site)<=15*60_000?'En línea':'Dato atrasado';
   const priority=inverterOutputPriority(site.realtime);
   return <MonitorView
     devices={devices}
     selected={site.key}
     onSelect={setSelected}
     clock={clock}
-    lastDataLabel={formatDate(site.sampledAt||site.realtime.currentTime)}
+    lastDataLabel={formatDate(espSample?.sampledAt||site.sampledAt||site.realtime.currentTime)+(espSample?' · ESP1':'')}
     liveStatus={liveStatus}
     refreshing={refreshing}
-    onRefresh={()=>void load()}
+    onRefresh={()=>{void espLive.refresh();void load()}}
     onClose={()=>{window.location.href='/'}}
-    data={site.realtime}
+    data={espSample?presentEsp1(espSample,site.key,site.realtime):site.realtime}
     history={site.history}
     today={today}
     gridLabel={profile.gridConnected?'Red activa':'Generador'}

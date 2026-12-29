@@ -43,6 +43,7 @@ const emptyEnergy:DailyEnergy={date:'',solar:0,pv1:0,pv2:0,load:0,grid:0,gridImp
 type StoredSolarForecast={date:string;forecastKwh:number;legacyForecastKwh?:number|null;radiationKwhM2:number;locked:boolean;lockedAt:string|null;rawForecastKwh?:number;accuracyFactor?:number;accuracySampleDays?:number;sourceLabel?:string;calibrationMethod?:string;referenceDate?:string|null;referenceRadiationKwhM2?:number|null;referenceEnergyKwh?:number|null};
 type ForecastRevision={date:string;forecastKwh:number;legacyForecastKwh?:number|null;radiationKwhM2:number;observedAt:string};
 type SolarForecastResponse={today:StoredSolarForecast|null;tomorrow:StoredSolarForecast|null;days?:StoredSolarForecast[];revisions:Record<string,ForecastRevision[]>;lockTimeChile:string;revisionIntervalHours?:number};
+import { presentEsp1, useEsp1Live } from './utils/esp1Live';
 type LiveResponse={realtime:Realtime;summary:Realtime;partial?:boolean;receivedAt?:string;source?:string};
 type ProviderName='isolar'|'watchpower';
 type ProviderSite={id:number;name:string;siteKey:string;deviceSuffix:string;providers:{provider:ProviderName;enabled:boolean;status:string;lastSuccessAt:string|null;lastAttemptAt:string|null;readOnly:boolean}[]};
@@ -198,6 +199,10 @@ export default function App(){
     if(!Object.keys(realtime).length||isEnergyBalanceCoherent(realtime))return realtime;
     return [...history].reverse().find(row=>isEnergyBalanceCoherent(row))||{};
   },[realtime,history]);
+  const espLive=useEsp1Live(Boolean(auth&&selected&&(page==='home'||monitorMode)));
+  const espSample=espLive.site(profile.key);
+  const flowRealtime=espSample?presentEsp1(espSample,profile.key,validatedRealtime):validatedRealtime;
+  const flowTime=espSample?.sampledAt||realtime.currentTime||realtime.createTime;
   const domoticsTelemetry=useMemo(()=>{
     const charge=Math.max(0,batteryChargePower(validatedRealtime)),discharge=Math.max(0,batteryDischargePower(validatedRealtime));
     return {
@@ -208,7 +213,7 @@ export default function App(){
       grid_power_w:Math.max(0,effectiveGridPower(validatedRealtime))
     };
   },[validatedRealtime]);
-  const displayedData=isHistoricalDay?(homeRows[timelineIndex??homeRows.length-1]||{}):timelineIndex===null?validatedRealtime:(homeRows[timelineIndex]||validatedRealtime);
+  const displayedData=isHistoricalDay?(homeRows[timelineIndex??homeRows.length-1]||{}):timelineIndex===null?flowRealtime:(homeRows[timelineIndex]||validatedRealtime);
   const load=loadPower(displayedData);
   const today=useMemo(()=>({...dailyEnergy(history),date:siteDate}),[history,siteDate]);
   const homeEnergy=useMemo(()=>({...dailyEnergy(homeRows),date:homeDate}),[homeRows,homeDate]);
@@ -261,7 +266,7 @@ export default function App(){
   const queryAgeMs=lastFetch?Date.now()-lastFetch.getTime():Infinity;
   const sampleAgeMs=realtimeSampleAt?Date.now()-realtimeSampleAt.getTime():null;
   const liveFresh=Object.keys(validatedRealtime).length>0&&queryAgeMs<=6*60_000&&(sampleAgeMs===null||sampleAgeMs<=6*60_000);
-  const liveStatus=isHistoricalDay?'Sin animación':loading?'Sincronizando…':liveFresh?'En línea':Object.keys(validatedRealtime).length?'Dato atrasado':'Esperando datos';
+  const liveStatus=(!monitorMode&&isHistoricalDay)?'Sin animación':espSample?'En línea':loading?'Sincronizando…':liveFresh?'En línea':Object.keys(validatedRealtime).length?'Dato atrasado':'Esperando datos';
 
   useEffect(()=>{if(page==='water'&&!waterEnabled)setPage('home')},[page,waterEnabled]);
   useEffect(()=>{
@@ -743,7 +748,7 @@ export default function App(){
     window.history.replaceState({},'',`${url.pathname}${url.search}${url.hash}`);
   };
 
-  if(monitorMode)return <MonitorView devices={devices} selected={selected} onSelect={switchDevice} clock={clock} lastDataLabel={formatDate(realtime.currentTime||realtime.createTime)} liveStatus={liveStatus} refreshing={loading} onRefresh={()=>void updateRealtimeNow()} onClose={()=>setMonitor(false)} data={validatedRealtime} history={history} today={today} gridLabel={gridSourceLabel} pvCount={pvCount} outputPriority={storedOutputPriority} batteryBank={profile.key==='arrayan'?ARRAYAN_BATTERY_BANK:null} inverterProfile={profile.key==='arrayan'?ARRAYAN_INVERTER:null} forecastTodayKwh={forecastTodayKwh}/>;
+  if(monitorMode)return <MonitorView devices={devices} selected={selected} onSelect={switchDevice} clock={clock} lastDataLabel={formatDate(flowTime)+(espSample?' · ESP1':'')} liveStatus={liveStatus} refreshing={loading} onRefresh={()=>{void espLive.refresh();if(!espSample)void updateRealtimeNow()}} onClose={()=>setMonitor(false)} data={flowRealtime} history={history} today={today} gridLabel={gridSourceLabel} pvCount={pvCount} outputPriority={storedOutputPriority} batteryBank={profile.key==='arrayan'?ARRAYAN_BATTERY_BANK:null} inverterProfile={profile.key==='arrayan'?ARRAYAN_INVERTER:null} forecastTodayKwh={forecastTodayKwh}/>;
 
   const savings=homeEnergy.solar*tariff;
   const weekSavings=week.solar*tariff;
@@ -762,8 +767,8 @@ export default function App(){
     <Sidebar page={page} setPage={setPage} site={device?.nickName||'Mi instalación'} waterEnabled={waterEnabled} showUsers={showUsers} showFamily={showFamily} allowedMenus={allowedMenus} onLogout={async()=>{await Promise.allSettled([api('logout',{method:'POST'}),api('app-auth/logout',{method:'POST'})]);setAuth(false);setAppIdentity(null)}}/>
     <main className="content">
       {solarChrome&&<header className="topbar">
-        <div className="source-controls"><label><small>Instalación</small><select value={selected} onChange={e=>switchDevice(e.target.value)}>{devices.map(d=><option key={d.deviceSn} value={d.deviceSn}>{d.nickName||d.deviceSn}</option>)}</select></label><div><small>Fuente de telemetría</small><br/><strong>i.Solar</strong></div><span className={`online ${liveFresh?'is-fresh':'is-stale'}`}>● {selectedProviderStatus?.status==='temporarily_blocked'?'Bloqueado temporalmente':liveStatus}</span></div>
-        <div className="time-box time-box-compact"><div><strong>{clock}</strong><span>Último dato: {formatDate(realtime.currentTime||realtime.createTime)}</span></div><small>Consulta {lastFetch?lastFetch.toLocaleTimeString('es-CL',{timeZone:'America/Santiago',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}):'—'} <b>· v{APP_VERSION}</b></small></div>
+        <div className="source-controls"><label><small>Instalación</small><select value={selected} onChange={e=>switchDevice(e.target.value)}>{devices.map(d=><option key={d.deviceSn} value={d.deviceSn}>{d.nickName||d.deviceSn}</option>)}</select></label><div><small>Fuente de telemetría</small><br/><strong>{espSample&&!isHistoricalDay?'ESP1 en vivo':'i.Solar'}</strong></div><span className={`online ${espSample||liveFresh?'is-fresh':'is-stale'}`}>● {!espSample&&selectedProviderStatus?.status==='temporarily_blocked'?'Bloqueado temporalmente':liveStatus}</span></div>
+        <div className="time-box time-box-compact"><div><strong>{clock}</strong><span>Último dato: {formatDate(flowTime)}</span></div><small>{espSample?'ESP1 · cada 5 s':`Consulta ${lastFetch?lastFetch.toLocaleTimeString('es-CL',{timeZone:'America/Santiago',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}):'—'}`} <b>· v{APP_VERSION}</b></small></div>
         {appIdentity?.authenticated&&<button className="account-chip" onClick={()=>setPage(showUsers?'users':'integrations')} title={showUsers?'Ver usuarios y credenciales':'Ver domótica'}><ShieldCheck/><span><b>{appIdentity.user?.displayName||'Mi Solar'}</b><small>@{appIdentity.user?.username}</small></span></button>}
         {appIdentity?.authenticated?<AppNotificationCenter/>:null}
         <button className="refresh-button monitor-launch-button" onClick={()=>setMonitor(true)} title="Abrir una vista permanente y responsiva del estado del sistema"><MonitorIcon/><span>Estado monitor</span></button>
