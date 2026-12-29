@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { esp1LiveFeed, liveEsp1Sample } from '../server/esp1Live.js';
+import { esp1LiveFeed, esp1PublicConfig, liveEsp1Sample } from '../server/esp1Live.js';
 const now=Date.parse('2026-12-29T21:30:00Z');
 const row={
   installation:'arrayan',sampled_at:new Date(now-2000).toISOString(),device_id:'private-device',
@@ -24,10 +24,15 @@ assert.equal(pm.realtime.batteryCapacity,undefined,'Puerto Montt nunca publica S
 const idle=liveEsp1Sample({...row,frames:{QPIGS2:'0 0 0 0 0 0'}},'arrayan',now);
 assert.equal(idle.realtime.pvInputPower2,0);
 const paths=[];
-const feed=await esp1LiveFeed(now,async path=>{paths.push(path);return [row]});
+const feed=await esp1LiveFeed(now,async path=>{paths.push(path);return [{installation:'arrayan',sampled_at:row.sampled_at,realtime:a.realtime}]});
 assert.equal(feed.refreshAfterSeconds,5);
 assert.equal(feed.sites['puerto-montt'],null);
 assert.equal(feed.sites.arrayan.sampledAt,row.sampled_at);
-assert.equal(paths.length,2);
-assert.ok(paths.every(path=>path.includes('&order=sampled_at.desc&limit=3')&&path.includes('sampled_at=gte.')));
+assert.equal(paths.length,1);
+assert.ok(paths[0].startsWith('esp1_live_latest?')&&paths[0].includes('limit=2'));
+const url='https://test.supabase.co';
+assert.equal(esp1PublicConfig({SUPABASE_URL:url,SUPABASE_PUBLISHABLE_KEY:'sb_secret_private'}).direct,false);
+assert.equal(esp1PublicConfig({SUPABASE_URL:url,SUPABASE_SERVICE_ROLE_KEY:'sb_publishable_wrong_variable'}).direct,false);
+assert.equal(esp1PublicConfig({SUPABASE_URL:'https://test.example',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_demo'}).direct,false);
+assert.equal(esp1PublicConfig({SUPABASE_URL:url,SUPABASE_PUBLISHABLE_KEY:'sb_publishable_demo'}).direct,true);
 console.log('ESP1 live: lectura acotada, ambas instalaciones, privacidad y datos faltantes');

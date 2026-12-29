@@ -1,3 +1,7 @@
+# Mi Solar v8.81.22
+
+- ESP1 mantiene el flujo de cinco segundos. Supabase conserva un único dato vigente por instalación y un resumen privado por minuto (promedio, mínimo, máximo y recuento por métrica). La web y los monitores consultan el dato en vivo directamente en Supabase para evitar una llamada a Vercel cada cinco segundos. El archivo detallado previo queda intacto.
+
 # Mi Solar v8.81.21
 
 - Inicio y Monitor muestran la última muestra de ESP1 cada cinco segundos cuando existe para la instalación elegida. Al caducar vuelve a i.Solar; históricos, SOC de Puerto Montt y automatizaciones conservan sus fuentes.
