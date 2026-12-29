@@ -40,6 +40,7 @@ import { extractFinancialReceipt } from '../server/financialReceiptAi.js';
 import { runAiChat } from '../server/aiChat.js';
 import { publicMonitorSnapshot } from '../server/publicMonitor.js';
 import { authorizedAlexaWidgetRequest, readAlexaWidgetSnapshot } from '../server/alexaWidget.js';
+import { authorizeEsp1, esp1Row, saveEsp1 } from '../server/esp1Telemetry.js';
 
 function sendJson(res, statusCode, body, extraHeaders = {}) {
   res.statusCode = statusCode;
@@ -194,6 +195,15 @@ export default async function handler(req, res) {
   const route = routeOf(req);
 
   try {
+    if (method === 'POST' && route === 'esp1/telemetry') {
+      const device = process.env.ESP1_TELEMETRY_DEVICE?.trim();
+      if (!device || !process.env.ESP1_TELEMETRY_TOKEN_HASH) return sendJson(res, 503, { error: 'ESP32-1 no configurado.' });
+      if (!authorizeEsp1(req.headers?.authorization)) return sendJson(res, 401, { error: 'No autorizado.' });
+      const row = esp1Row(parseBody(req), device);
+      if (!row) return sendJson(res, 400, { error: 'Muestra inválida para este ESP32-1.' });
+      try { return sendJson(res, 200, await saveEsp1(row)); }
+      catch { return sendJson(res, 503, { error: 'Archivo ESP32-1 no disponible.' }); }
+    }
     if (method === 'GET' && route === 'alexa/widget-data') {
       if (!process.env.ALEXA_WIDGET_TOKEN || !process.env.ALEXA_WIDGET_DEVICE_SN) {
         return sendJson(res, 503, { error: 'Integración Alexa aún no configurada.' });
@@ -525,7 +535,7 @@ export default async function handler(req, res) {
       } catch (cause) {
         archiveError = cause instanceof Error ? cause.message : 'No fue posible comprobar el archivo permanente.';
       }
-      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.19', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.20', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
     }
 
     if (method === 'POST' && route === 'automation/run') {

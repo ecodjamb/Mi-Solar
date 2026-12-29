@@ -1,0 +1,7 @@
+# Fuente paralela ESP32-1 / Voltronic
+
+`POST /api/esp1/telemetry` guarda muestras en `esp1_voltronic_samples`, sin mezclar estadísticas con i.Solar. Solo acepta el dispositivo registrado y su token individual. La clave `(device_id, sample_id)` evita duplicar datos cuando se reintenta un envío. Incluye hora del dispositivo si es válida, hora de recepción, versión, respuestas completas de PI30 y los campos base de QPIGS decodificados. No reutiliza permisos de Alexa, Domótica ni del actualizador remoto.
+
+Para habilitarlo: aplicar las migraciones `20261226190000_esp1_voltronic_samples.sql` y `20261226202000_esp1_installation.sql`, configurar el ID y SHA‑256 del token del dispositivo en el servidor, desplegar Mi Solar y provisionar la otra copia del token únicamente en el ESP32-1. Desde v0.3.5 la instalación forma parte de la muestra: `arrayan` o `puerto-montt`; los registros anteriores permanecen sin etiqueta en vez de asignarse por el ID del lector. Comprobar con una muestra real que responde HTTP 200 y que repetirla devuelve `duplicate: true`. Si faltan variables o la base no responde, el firmware conserva su envío pendiente; el endpoint no confirma una escritura que no se haya realizado.
+
+Esta fuente es de diagnóstico, no determina el SOC principal ni ordena acciones al inversor. Validar los campos adicionales con el Voltronic conectado antes de promoverlos a otra interfaz o cálculo. Pruebas locales: `node --test tests/esp1-telemetry.test.js`.
