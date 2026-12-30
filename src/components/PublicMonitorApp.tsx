@@ -6,6 +6,7 @@ import { dailyEnergy, formatClock, formatDate, inverterOutputPriority } from '..
 import { ARRAYAN_BATTERY_BANK, ARRAYAN_INVERTER } from '../utils/equipmentElectrical';
 import { siteProfile } from '../utils/site';
 import { presentEsp1, useEsp1Live } from '../utils/esp1Live';
+import { isTelemetryFresh } from '../utils/telemetryFreshness';
 
 type PublicMonitorSite={
   id:number;
@@ -26,13 +27,12 @@ type PublicMonitorPayload={
   sites:PublicMonitorSite[];
 };
 type MonitorSource='auto'|'esp1'|'misolar';
-type SavedLiveSite=Pick<PublicMonitorSite,'key'|'sampledAt'|'realtime'>;
+type SavedLiveSite=Pick<PublicMonitorSite,'key'|'sampledAt'|'realtime'|'available'>;
 const ISOLAR_CHECK_INTERVAL_MS=120_000;
 const HISTORY_REFRESH_INTERVAL_MS=300_000;
 
-function sampleAgeMs(site:PublicMonitorSite){
-  const parsed=Date.parse(String(site.sampledAt||site.realtime.currentTime||''));
-  return Number.isFinite(parsed)?Math.max(0,Date.now()-parsed):Number.POSITIVE_INFINITY;
+function savedIsFresh(site:PublicMonitorSite){
+  return site.available&&isTelemetryFresh('isolar',site.sampledAt||site.realtime.currentTime);
 }
 
 export default function PublicMonitorApp(){
@@ -134,8 +134,8 @@ export default function PublicMonitorApp(){
     return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('online',tick)};
   },[preferSaved,loadSavedLive]);
   const freshSaved=site?savedLive.find(item=>item.key===site.key&&Date.parse(String(item.sampledAt||''))>=(Date.parse(String(site.sampledAt||''))||0)):undefined;
-  const saved=site&&freshSaved?{...site,...freshSaved,available:true}:site;
-  const devices:Device[]=payload?.sites.map(item=>({deviceSn:item.key,nickName:item.name,onlineStatus:espLive.site(siteProfile(item.name).key)||sampleAgeMs(item)<=15*60_000?1:0}))||[];
+  const saved=site&&freshSaved?{...site,...freshSaved}:site;
+  const devices:Device[]=payload?.sites.map(item=>({deviceSn:item.key,nickName:item.name,onlineStatus:espLive.site(siteProfile(item.name).key)||savedIsFresh(item)?1:0}))||[];
   const today=useMemo(()=>({...dailyEnergy(site?.history||[]),date:payload?.date||''}),[site?.history,payload?.date]);
 
   if(!payload||!site||!saved){
@@ -147,9 +147,9 @@ export default function PublicMonitorApp(){
   }
 
   const showEsp=!preferSaved;
-  const data=showEsp?(espSample?presentEsp1(espSample,profile.key,saved.realtime):{}):saved.realtime;
-  const missing=showEsp?!espSample:!saved.available;
-  const liveStatus=missing?'Sin datos':showEsp||sampleAgeMs(saved)<=15*60_000?'En línea':'Dato atrasado';
+  const missing=showEsp?!espSample:!savedIsFresh(saved);
+  const data=missing?{}:showEsp&&espSample?presentEsp1(espSample,profile.key,saved.realtime):saved.realtime;
+  const liveStatus=missing?'Sin datos':'En línea';
   const priority=inverterOutputPriority(data);
   return <MonitorView
     devices={devices}
@@ -163,7 +163,7 @@ export default function PublicMonitorApp(){
     onClose={()=>{window.location.href='/'}}
     data={data}
     sourceControl={<label className="monitor-compact-site monitor-source"><span>Fuente</span><select value={source} onChange={event=>setSource(event.target.value as MonitorSource)}><option value="auto">Auto · {showEsp?'ESP32‑1':'Mi Solar'}</option><option value="esp1">ESP32‑1</option><option value="misolar">Mi Solar</option></select></label>}
-    unavailableMessage={missing?(showEsp?'Sin datos recientes del ESP32‑1 para esta instalación.':'Sin datos respaldados de Mi Solar para esta instalación.'):undefined}
+    unavailableMessage={missing?(showEsp?'Sin datos recientes del ESP32‑1 para esta instalación.':'Sin datos recientes de i.Solar para esta instalación.'):undefined}
     history={site.history}
     today={today}
     gridLabel={profile.gridConnected?'Red activa':'Generador'}

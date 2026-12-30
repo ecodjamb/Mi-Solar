@@ -1,6 +1,7 @@
 import { rest } from './archive.js';
+import { ESP1_MAX_AGE_MS, ESP1_REPORT_MS, isTelemetryFresh } from '../src/utils/telemetryFreshness.js';
 
-export const ESP1_LIVE_MS = 25_000;
+export const ESP1_LIVE_MS = ESP1_MAX_AGE_MS;
 export const ESP1_SITES = ['arrayan','puerto-montt'];
 const bounded = (value,min,max) => Number.isFinite(value) && value>=min && value<=max;
 const readTriplet = fields => {
@@ -13,7 +14,7 @@ const tokens = value => typeof value==='string' && value.trim() ? value.trim().s
 export function liveEsp1Sample(row,site,now=Date.now()){
   if (!ESP1_SITES.includes(site)||row?.installation!==site) return null;
   const stamp=Date.parse(row.sampled_at||'');
-  if (!Number.isFinite(stamp)||stamp>now+2500||now-stamp>ESP1_LIVE_MS) return null;
+  if (!isTelemetryFresh('esp1',stamp,now)) return null;
   const d=row.decoded||{};
   if (!bounded(d.outputActiveW,0,50_000)||!bounded(d.batteryVoltageV,5,120)) return null;
   const data={currentTime:new Date(stamp).toISOString(),telemetrySource:'esp1',acOutputActivePowerTotal:d.outputActiveW,batteryVoltage:d.batteryVoltageV};
@@ -44,10 +45,10 @@ export async function esp1LiveFeed(now=Date.now(),read=rest){
   const ceiling=encodeURIComponent(new Date(now+2500).toISOString());
   const rows=await read(`esp1_live_latest?sampled_at=gte.${floor}&sampled_at=lte.${ceiling}&select=installation,sampled_at,realtime&limit=2`);
   const entries=ESP1_SITES.map(site=>{
-    const row=(rows||[]).find(row=>row.installation===site&&row.realtime?.telemetrySource==='esp1');
+    const row=(rows||[]).find(row=>row.installation===site&&row.realtime?.telemetrySource==='esp1'&&isTelemetryFresh('esp1',row.sampled_at,now));
     return [site,row?{sampledAt:row.sampled_at,realtime:row.realtime}:null];
   });
-  return {source:'esp1',refreshAfterSeconds:5,sites:Object.fromEntries(entries)};
+  return {source:'esp1',refreshAfterSeconds:ESP1_REPORT_MS/1000,staleAfterSeconds:ESP1_LIVE_MS/1000,sites:Object.fromEntries(entries)};
 }
 
 export function esp1PublicConfig(env=process.env){

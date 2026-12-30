@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { freshestSavedSample, publicMonitorLiveSnapshot, sanitizeMonitorHistory, sanitizeMonitorRealtime } from '../server/publicMonitor.js';
+import { isTelemetryFresh } from '../src/utils/telemetryFreshness.js';
 
 const main=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
 const monitorEntry=readFileSync(new URL('../src/monitor.tsx',import.meta.url),'utf8');
@@ -32,7 +33,7 @@ assert.match(publicApp,/espLive\.site\(profile\.key\)/);
 assert.match(publicApp,/useEsp1Live\(source!=='misolar'\)/);
 assert.match(publicApp,/source==='auto'&&!espSample/);
 assert.match(api,/public\/monitor\/live[\s\S]*?s-maxage=4/);
-assert.match(publicApp,/15\*60_000/);
+assert.match(publicApp,/isTelemetryFresh\('isolar'/);
 assert.doesNotMatch(publicApp,/fetchWeather/);
 assert.doesNotMatch(publicApp,/peerSummary/);
 assert.doesNotMatch(publicApp,/app-auth|loginApp|force-transmit|history-day|\/sync/);
@@ -124,9 +125,21 @@ const fast=await publicMonitorLiveSnapshot(now,{
   present:async(_id,value)=>({...value,password:'no-publicar'})
 });
 assert.equal(fast.refreshAfterSeconds,120);
+assert.equal(fast.staleAfterSeconds,900);
 assert.deepEqual(fastReads,[[2,'isolar',{latestOnly:true}],[3,'isolar',{latestOnly:true}]]);
 assert.deepEqual(fast.sites.map(item=>[item.key,item.realtime.acOutputActivePowerTotal]),[['site:2',0],['site:3',2065]]);
 assert.ok(fast.sites.every(item=>!('password' in item.realtime)&&!('history' in item)));
+assert.ok(isTelemetryFresh('isolar',now.getTime()-899999,now.getTime()));
+assert.ok(!isTelemetryFresh('isolar',now.getTime()-900000,now.getTime()));
+assert.ok(!isTelemetryFresh('isolar',null,now.getTime()));
+const expired=await publicMonitorLiveSnapshot(now,{
+  catalog:async()=>[{...site,siteKey:'site:2'}],
+  readLatest:async()=>sample(15,1500,750,0),
+  present:async()=>{throw new Error('Do not decorate a stale reading');}
+});
+assert.equal(expired.sites[0].available,false);
+assert.equal(expired.sites[0].stale,true);
+assert.deepEqual(expired.sites[0].realtime,{});
 assert.match(publicApp,/Todavía no hay una lectura completa respaldada/);
 
 const history=sanitizeMonitorHistory({currentTime:'2026-11-16T15:00:00.000Z',pvInputPower1:1000,aggregateHours:1,secret:'no-publicar'});

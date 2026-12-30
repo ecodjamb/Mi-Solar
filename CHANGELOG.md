@@ -1,3 +1,7 @@
+# Mi Solar v8.81.25
+
+- Caducidad de valores en vivo: ESP32‑1 a los 15 segundos; i.Solar a los 15 minutos. El selector manual no cambia de fuente al caducar; muestra rayas y conserva el historial.
+
 # Mi Solar v8.81.24
 
 - El monitor público comprueba si hay una nueva muestra respaldada de i.Solar cada dos minutos. ESP32-1 conserva los cinco segundos; el resumen histórico se consulta por separado cada cinco minutos.
