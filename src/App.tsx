@@ -44,6 +44,9 @@ type StoredSolarForecast={date:string;forecastKwh:number;legacyForecastKwh?:numb
 type ForecastRevision={date:string;forecastKwh:number;legacyForecastKwh?:number|null;radiationKwhM2:number;observedAt:string};
 type SolarForecastResponse={today:StoredSolarForecast|null;tomorrow:StoredSolarForecast|null;days?:StoredSolarForecast[];revisions:Record<string,ForecastRevision[]>;lockTimeChile:string;revisionIntervalHours?:number};
 import { presentEsp1, useEsp1Live } from './utils/esp1Live';
+import { isTelemetryFresh } from './utils/telemetryFreshness';
+type DisplaySource='auto'|'esp1'|'misolar';
+const sampleTimeOf=(data:Realtime)=>parseApiTime(data.currentTime??data.createTime??data.collectTime??data.dataTime??data.time);
 type LiveResponse={realtime:Realtime;summary:Realtime;partial?:boolean;receivedAt?:string;source?:string};
 type ProviderName='isolar'|'watchpower';
 type ProviderSite={id:number;name:string;siteKey:string;deviceSuffix:string;providers:{provider:ProviderName;enabled:boolean;status:string;lastSuccessAt:string|null;lastAttemptAt:string|null;readOnly:boolean}[]};
@@ -137,6 +140,10 @@ export default function App(){
   const [providerCatalog,setProviderCatalog]=useState<ProviderCatalog|null>(null);
   const [appIdentity,setAppIdentity]=useState<AppIdentity|null>(null);
   const source:ProviderName='isolar';
+  const [displaySource,setDisplaySource]=useState<DisplaySource>(()=>{
+    try{const saved=localStorage.getItem('miSolarFlowSource');return saved==='esp1'||saved==='misolar'?saved:'auto'}catch{return 'auto'}
+  });
+  useEffect(()=>{try{localStorage.setItem('miSolarFlowSource',displaySource)}catch{/* Private browsing. */}},[displaySource]);
   const [realtime,setRealtime]=useState<Realtime>({});
   const [summary,setSummary]=useState<Realtime>({});
   const [rawDayRows,setRawDayRows]=useState<HistoryRow[]>([]);
@@ -199,10 +206,16 @@ export default function App(){
     if(!Object.keys(realtime).length||isEnergyBalanceCoherent(realtime))return realtime;
     return [...history].reverse().find(row=>isEnergyBalanceCoherent(row))||{};
   },[realtime,history]);
-  const espLive=useEsp1Live(Boolean(auth&&selected&&(page==='home'||monitorMode)));
+  const espLive=useEsp1Live(Boolean(auth&&selected&&(page==='home'||monitorMode)&&displaySource!=='misolar'));
   const espSample=espLive.site(profile.key);
-  const flowRealtime=espSample?presentEsp1(espSample,profile.key,validatedRealtime):validatedRealtime;
-  const flowTime=espSample?.sampledAt||realtime.currentTime||realtime.createTime;
+  const usingEsp=displaySource==='esp1'||(displaySource==='auto'&&Boolean(espSample));
+  const isolarTime=sampleTimeOf(validatedRealtime);
+  const isolarFresh=isTelemetryFresh('isolar',isolarTime);
+  const flowFresh=usingEsp?Boolean(espSample):isolarFresh;
+  const flowUnavailable=flowFresh?undefined:usingEsp?'Sin datos recientes del ESP32‑1':'Sin datos recientes de i.Solar';
+  const flowRealtime=flowFresh?(usingEsp&&espSample?presentEsp1(espSample,profile.key,validatedRealtime):validatedRealtime):{};
+  const flowTime=usingEsp?espSample?.sampledAt:validatedRealtime.currentTime||validatedRealtime.createTime;
+  const sourceOptions=<><option value="auto">Automático</option><option value="esp1">ESP32‑1</option><option value="misolar">Mi Solar · i.Solar</option></>;
   const domoticsTelemetry=useMemo(()=>{
     const charge=Math.max(0,batteryChargePower(validatedRealtime)),discharge=Math.max(0,batteryDischargePower(validatedRealtime));
     return {
@@ -214,7 +227,6 @@ export default function App(){
     };
   },[validatedRealtime]);
   const displayedData=isHistoricalDay?(homeRows[timelineIndex??homeRows.length-1]||{}):timelineIndex===null?flowRealtime:(homeRows[timelineIndex]||validatedRealtime);
-  const load=loadPower(displayedData);
   const today=useMemo(()=>({...dailyEnergy(history),date:siteDate}),[history,siteDate]);
   const homeEnergy=useMemo(()=>({...dailyEnergy(homeRows),date:homeDate}),[homeRows,homeDate]);
   const pvCount:1|2=profile.key==='arrayan'?2:detectPvCount(validatedRealtime,[...history,...monthRows]);
@@ -262,11 +274,7 @@ export default function App(){
   const forecastTodayKwh=officialTodayForecast??liveTodayForecast;
   const daySolarPotentialKwh=!isHistoricalDay?forecastTodayKwh:null;
   const forecastTomorrow=storedForecast?.tomorrow?.date===tomorrowDate?storedForecast.tomorrow.forecastKwh:liveForecastTomorrow;
-  const realtimeSampleAt=parseApiTime(validatedRealtime.currentTime??validatedRealtime.createTime??validatedRealtime.collectTime??validatedRealtime.dataTime??validatedRealtime.time);
-  const queryAgeMs=lastFetch?Date.now()-lastFetch.getTime():Infinity;
-  const sampleAgeMs=realtimeSampleAt?Date.now()-realtimeSampleAt.getTime():null;
-  const liveFresh=Object.keys(validatedRealtime).length>0&&queryAgeMs<=6*60_000&&(sampleAgeMs===null||sampleAgeMs<=6*60_000);
-  const liveStatus=(!monitorMode&&isHistoricalDay)?'Sin animación':espSample?'En línea':loading?'Sincronizando…':liveFresh?'En línea':Object.keys(validatedRealtime).length?'Dato atrasado':'Esperando datos';
+  const liveStatus=(!monitorMode&&isHistoricalDay)?'Sin animación':flowFresh?'En línea':loading?'Sincronizando…':flowUnavailable||'Sin datos';
 
   useEffect(()=>{if(page==='water'&&!waterEnabled)setPage('home')},[page,waterEnabled]);
   useEffect(()=>{
@@ -691,7 +699,7 @@ export default function App(){
     let active=true;
     const siteLabel=siteProfile(peerDevice.nickName||'').shortLabel;
     const cached=readSiteCache(peerDevice.deviceSn,'isolar')?.realtime;
-    if(cached)setPeerSolar({deviceSn:peerDevice.deviceSn,siteLabel,power:pvPower(cached,1)+pvPower(cached,2),soc:Number.isFinite(batterySoc(cached))?batterySoc(cached):null,socWarning:cached.batterySocWarning===true,updatedAt:null});
+    if(cached)setPeerSolar({deviceSn:peerDevice.deviceSn,siteLabel,power:pvPower(cached,1)+pvPower(cached,2),soc:Number.isFinite(batterySoc(cached))?batterySoc(cached):null,socWarning:cached.batterySocWarning===true,updatedAt:sampleTimeOf(cached)});
     const loadPeerSolar=async()=>{
       if(document.visibilityState!=='visible')return;
       try{
@@ -703,7 +711,7 @@ export default function App(){
         const value=result.data||{};
         writeSiteCache(peerDevice.deviceSn,{realtime:value},'isolar');
         const soc=batterySoc(value);
-        setPeerSolar({deviceSn:peerDevice.deviceSn,siteLabel,power:pvPower(value,1)+pvPower(value,2),soc:Number.isFinite(soc)?soc:null,socWarning:value.batterySocWarning===true,updatedAt:new Date()});
+        setPeerSolar({deviceSn:peerDevice.deviceSn,siteLabel,power:pvPower(value,1)+pvPower(value,2),soc:Number.isFinite(soc)?soc:null,socWarning:value.batterySocWarning===true,updatedAt:sampleTimeOf(value)});
       }catch{
         // Se conserva el último valor válido de la otra instalación.
       }
@@ -748,7 +756,7 @@ export default function App(){
     window.history.replaceState({},'',`${url.pathname}${url.search}${url.hash}`);
   };
 
-  if(monitorMode)return <MonitorView devices={devices} selected={selected} onSelect={switchDevice} clock={clock} lastDataLabel={formatDate(flowTime)+(espSample?' · ESP1':'')} liveStatus={liveStatus} refreshing={loading} onRefresh={()=>{void espLive.refresh();if(!espSample)void updateRealtimeNow()}} onClose={()=>setMonitor(false)} data={flowRealtime} history={history} today={today} gridLabel={gridSourceLabel} pvCount={pvCount} outputPriority={storedOutputPriority} batteryBank={profile.key==='arrayan'?ARRAYAN_BATTERY_BANK:null} inverterProfile={profile.key==='arrayan'?ARRAYAN_INVERTER:null} forecastTodayKwh={forecastTodayKwh}/>;
+  if(monitorMode)return <MonitorView devices={devices} selected={selected} onSelect={switchDevice} clock={clock} lastDataLabel={formatDate(flowTime)} sourceControl={<label className="monitor-compact-site monitor-source"><span>Fuente</span><select value={displaySource} onChange={event=>setDisplaySource(event.target.value as DisplaySource)}>{sourceOptions}</select></label>} unavailableMessage={flowUnavailable} liveStatus={liveStatus} refreshing={loading} onRefresh={()=>{void espLive.refresh();if(!usingEsp)void updateRealtimeNow()}} onClose={()=>setMonitor(false)} data={flowRealtime} history={history} today={today} gridLabel={gridSourceLabel} pvCount={pvCount} outputPriority={storedOutputPriority} batteryBank={profile.key==='arrayan'?ARRAYAN_BATTERY_BANK:null} inverterProfile={profile.key==='arrayan'?ARRAYAN_INVERTER:null} forecastTodayKwh={forecastTodayKwh}/>;
 
   const savings=homeEnergy.solar*tariff;
   const weekSavings=week.solar*tariff;
@@ -767,7 +775,7 @@ export default function App(){
     <Sidebar page={page} setPage={setPage} site={device?.nickName||'Mi instalación'} waterEnabled={waterEnabled} showUsers={showUsers} showFamily={showFamily} allowedMenus={allowedMenus} onLogout={async()=>{await Promise.allSettled([api('logout',{method:'POST'}),api('app-auth/logout',{method:'POST'})]);setAuth(false);setAppIdentity(null)}}/>
     <main className="content">
       {solarChrome&&<header className="topbar">
-        <div className="source-controls"><label><small>Instalación</small><select value={selected} onChange={e=>switchDevice(e.target.value)}>{devices.map(d=><option key={d.deviceSn} value={d.deviceSn}>{d.nickName||d.deviceSn}</option>)}</select></label><div><small>Fuente de telemetría</small><br/><strong>{espSample&&!isHistoricalDay?'ESP1 en vivo':'i.Solar'}</strong></div><span className={`online ${espSample||liveFresh?'is-fresh':'is-stale'}`}>● {!espSample&&selectedProviderStatus?.status==='temporarily_blocked'?'Bloqueado temporalmente':liveStatus}</span></div>
+        <div className="source-controls"><label><small>Instalación</small><select value={selected} onChange={e=>switchDevice(e.target.value)}>{devices.map(d=><option key={d.deviceSn} value={d.deviceSn}>{d.nickName||d.deviceSn}</option>)}</select></label><label><small>Fuente · {usingEsp?'ESP32‑1':'i.Solar'}</small><select value={displaySource} onChange={event=>setDisplaySource(event.target.value as DisplaySource)}>{sourceOptions}</select></label><span className={`online ${flowFresh?'is-fresh':'is-stale'}`}>● {!usingEsp&&selectedProviderStatus?.status==='temporarily_blocked'?'Bloqueado temporalmente':liveStatus}</span></div>
         <div className="time-box time-box-compact"><div><strong>{clock}</strong><span>Último dato: {formatDate(flowTime)}</span></div><small>{espSample?'ESP1 · cada 5 s':`Consulta ${lastFetch?lastFetch.toLocaleTimeString('es-CL',{timeZone:'America/Santiago',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}):'—'}`} <b>· v{APP_VERSION}</b></small></div>
         {appIdentity?.authenticated&&<button className="account-chip" onClick={()=>setPage(showUsers?'users':'integrations')} title={showUsers?'Ver usuarios y credenciales':'Ver domótica'}><ShieldCheck/><span><b>{appIdentity.user?.displayName||'Mi Solar'}</b><small>@{appIdentity.user?.username}</small></span></button>}
         {appIdentity?.authenticated?<AppNotificationCenter/>:null}
@@ -784,10 +792,10 @@ export default function App(){
         {peerDevice&&<aside className="peer-solar-strip" aria-live="polite">
           <span className="peer-solar-dot" aria-hidden="true"/>
           <span><b>{siteProfile(peerDevice.nickName||'').shortLabel}</b><small>Producción y batería</small></span>
-          <strong>{peerSolar?.deviceSn===peerDevice.deviceSn?watts(peerSolar.power):'Consultando…'}<small className={peerSolar?.socWarning?'soc-tone-red':undefined}>SOC {peerSolar?.deviceSn===peerDevice.deviceSn&&peerSolar.soc!=null?`${peerSolar.soc.toFixed(0)}%`:'—'}</small></strong>
-          {peerSolar?.updatedAt&&<small>ahora</small>}
+          <strong>{peerSolar?.deviceSn===peerDevice.deviceSn&&isTelemetryFresh('isolar',peerSolar.updatedAt)?watts(peerSolar.power):'—'}<small className={peerSolar?.socWarning?'soc-tone-red':undefined}>SOC {peerSolar?.deviceSn===peerDevice.deviceSn&&isTelemetryFresh('isolar',peerSolar.updatedAt)&&peerSolar.soc!=null?`${peerSolar.soc.toFixed(0)}%`:'—'}</small></strong>
+          {peerSolar?.updatedAt&&isTelemetryFresh('isolar',peerSolar.updatedAt)&&<small>ahora</small>}
         </aside>}
-        <SimpleEnergyFlow data={displayedData} history={homeRows} today={homeEnergy} gridLabel={gridSourceLabel} pvCountOverride={pvCount} historical={isHistoricalDay} dateLabel={new Date(`${homeDate}T12:00`).toLocaleDateString('es-CL',{dateStyle:'long'})} liveStatus={liveStatus} outputPriorityOverride={isHistoricalDay?null:storedOutputPriority} batteryBank={profile.key==='arrayan'?ARRAYAN_BATTERY_BANK:null} inverterProfile={profile.key==='arrayan'?ARRAYAN_INVERTER:null} daySolarPotentialKwh={daySolarPotentialKwh}/>
+        <SimpleEnergyFlow data={displayedData} unavailableMessage={!isHistoricalDay&&timelineIndex===null?flowUnavailable:undefined} history={homeRows} today={homeEnergy} gridLabel={gridSourceLabel} pvCountOverride={pvCount} historical={isHistoricalDay} dateLabel={new Date(`${homeDate}T12:00`).toLocaleDateString('es-CL',{dateStyle:'long'})} liveStatus={liveStatus} outputPriorityOverride={isHistoricalDay?null:storedOutputPriority} batteryBank={profile.key==='arrayan'?ARRAYAN_BATTERY_BANK:null} inverterProfile={profile.key==='arrayan'?ARRAYAN_INVERTER:null} daySolarPotentialKwh={daySolarPotentialKwh}/>
         {historyRepairNotice&&<div className="data-warning-banner home-history-message history-status-warn">{historyRepairNotice}</div>}
         {historyMessage&&<div className={`data-warning-banner home-history-message ${historyMessage.startsWith('Mes completo')?'history-status-ok':'history-status-warn'}`}>{historyMessage}</div>}
         {!isHistoricalDay&&<HomeWeatherTimeline weather={weather} date={siteDate} clock={clock}/>}
@@ -817,7 +825,7 @@ export default function App(){
 
       {page==='home'&&homeAnalyticsReady&&<Suspense fallback={<section className="panel route-loading"><small>Preparando gráficos históricos…</small></section>}><section className="analytics-page home-analytics-section">
         <div className="data-warning-banner history-status-ok">Históricos desde la base permanente de Mi Solar · independientes de la sesión activa del proveedor.</div>
-        <header className="analytics-title"><div><small>Análisis energético</small><h1>Gráficos y acumulados</h1><p>Todos los cortes pertenecen exclusivamente a la instalación seleccionada y usan el día calendario de Chile.</p></div><section className="instant-gauge-grid two-gauges"><article className="panel gauge-card"><small>Demanda actual</small><PowerGauge value={load} label="Consumo instantáneo"/><div className="gauge-note"><span className="safe-dot"/>normal <span className="danger-dot"/>carga alta</div></article><article className="panel gauge-card solar-gauge"><small>{pvCount===2?'Producción instantánea · PV1 y PV2':'Producción instantánea · PV1'}</small>{pvCount===2?<DualSolarGauge pv1={pvPower(validatedRealtime,1)} pv2={pvPower(validatedRealtime,2)} max={Math.max(3000,installedWp/2)}/>:<PowerGauge value={pvPower(validatedRealtime,1)} max={Math.max(3000,installedWp)} label="PV1 instantáneo" color="#efbd34"/>}</article></section></header>
+        <header className="analytics-title"><div><small>Análisis energético</small><h1>Gráficos y acumulados</h1><p>Todos los cortes pertenecen exclusivamente a la instalación seleccionada y usan el día calendario de Chile.</p></div><section className="instant-gauge-grid two-gauges"><article className="panel gauge-card"><small>Demanda actual</small>{isolarFresh?<PowerGauge value={loadPower(validatedRealtime)} label="Consumo instantáneo"/>:<strong>—</strong>}<div className="gauge-note"><span className="safe-dot"/>normal <span className="danger-dot"/>carga alta</div></article><article className="panel gauge-card solar-gauge"><small>{pvCount===2?'Producción instantánea · PV1 y PV2':'Producción instantánea · PV1'}</small>{!isolarFresh?<strong>—</strong>:pvCount===2?<DualSolarGauge pv1={pvPower(validatedRealtime,1)} pv2={pvPower(validatedRealtime,2)} max={Math.max(3000,installedWp/2)}/>:<PowerGauge value={pvPower(validatedRealtime,1)} max={Math.max(3000,installedWp)} label="PV1 instantáneo" color="#efbd34"/>}</article></section></header>
         {pvCount===2&&<PvStringComparisonChart deviceSn={selected} siteLabel={siteLabel} siteKey={profile.key} provider={source}/>}
         <EnergyRangeChart deviceSn={selected} siteLabel={siteLabel} siteKey={profile.key} gridLabel={gridSourceLabel} provider={source}/>
         <DailyConsumptionChart siteLabel={siteLabel} siteKey={profile.key} provider={source} installedWp={installedWp} strings={profile.strings} tariff={tariff} dailyHistory={rollingDays} siteDate={siteDate} loading={rollingHistoryLoading}/>

@@ -1,11 +1,12 @@
 import { useCallback,useEffect,useRef,useState } from 'react';
 import type { Realtime } from '../types';
+import { ESP1_REPORT_MS, isTelemetryFresh } from './telemetryFreshness';
 
 type LiveSample={sampledAt:string;realtime:Realtime};
 type LiveFeed={source:'esp1';sites:Partial<Record<string,LiveSample|null>>};
 type LiveConfig={direct:boolean;url?:string;key?:string};
 type LiveRow={installation:string;sampled_at:string;realtime:Realtime};
-const cadenceMs=5_000, freshnessMs=25_000;
+const cadenceMs=ESP1_REPORT_MS;
 let configCache:{value:LiveConfig;expires:number}|null=null;
 let configRequest:Promise<LiveConfig>|null=null;
 function readConfig(){
@@ -80,7 +81,6 @@ export function useEsp1Live(enabled:boolean){
   return {refresh,site:(key:string)=>{
     const sample=enabled?feed?.sites[key]:null;
     if(!sample)return null;
-    const age=Date.now()-Date.parse(sample.sampledAt);
-    return age>=-2500&&age<=freshnessMs?sample:null;
+    return isTelemetryFresh('esp1',sample.sampledAt)?sample:null;
   }};
 }

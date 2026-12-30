@@ -2,6 +2,7 @@ import { canonicalToLegacy } from './canonicalTelemetry.js';
 import { latestCanonical, providerHistory, providerHistorySeries, publicProviderCatalog, SOLAR_PROVIDER } from './providerStore.js';
 import { storedForecastForDate } from './solarProjection.js';
 import { presentBatteryCanonical, presentSocHistory } from './batterySocStore.js';
+import { ISOLAR_MAX_AGE_MS, isTelemetryFresh } from '../src/utils/telemetryFreshness.js';
 
 const SITE_TIME_ZONE = 'America/Santiago';
 const PUBLIC_REALTIME_FIELDS = [
@@ -114,7 +115,7 @@ export async function freshestSavedSample(site, now, { readLatest = latestCanoni
     sample: await readLatest(site.id, provider).catch(() => null)
   })));
   const latest = selectLatest(samples);
-  if (latest && now.getTime()-sampleTime(latest.sample) <= 15*60_000) return latest;
+  if (latest && isTelemetryFresh('isolar',sampleTime(latest.sample),now.getTime())) return latest;
   // No extra reads while a recent complete snapshot exists. If it is absent
   // or stale, try the saved history of providers with incomplete latest rows.
   const from = new Date(now.getTime()-6*60*60_000).toISOString();
@@ -131,20 +132,22 @@ async function publicSiteSnapshot(site, today, from, to, now) {
   if (!latest) {
     return { id: site.id, key: site.siteKey, name: site.name, available: false, realtime: {}, history: [], forecastTodayKwh: null };
   }
+  const fresh = isTelemetryFresh('isolar',sampleTime(latest.sample),now.getTime());
   const [history, forecast, canonical] = await Promise.all([
     providerHistorySeries(site.siteKey, latest.provider, from, to, 'hour')
       .then((rows) => presentSocHistory(site.id, rows, from, to, 'hour')).catch(() => []),
     storedForecastForDate(site.siteKey, today).catch(() => null),
-    presentBatteryCanonical(site.id, latest.sample.canonical)
+    fresh ? presentBatteryCanonical(site.id, latest.sample.canonical) : null
   ]);
   return {
     id: site.id,
     key: site.siteKey,
     name: site.name,
-    available: true,
+    available: fresh,
+    stale: !fresh,
     provider: latest.provider,
     sampledAt: new Date(sampleTime(latest.sample)).toISOString(),
-    realtime: sanitizeMonitorRealtime(canonical),
+    realtime: fresh ? sanitizeMonitorRealtime(canonical) : {},
     history: history.map(sanitizeMonitorHistory),
     forecastTodayKwh: forecast?.forecastKwh != null && forecast.forecastKwh !== '' && Number.isFinite(Number(forecast.forecastKwh)) ? Number(forecast.forecastKwh) : null
   };
@@ -165,6 +168,7 @@ export async function publicMonitorSnapshot(now = new Date()) {
     generatedAt: now.toISOString(),
     date: today,
     refreshAfterSeconds: 60,
+    staleAfterSeconds: ISOLAR_MAX_AGE_MS/1000,
     sites
   };
 }
@@ -178,11 +182,14 @@ export async function publicMonitorLiveSnapshot(now = new Date(), {
   ).map(async site => {
     const sample = await readLatest(site.id, SOLAR_PROVIDER, { latestOnly: true });
     if (!hasMonitorTelemetry(sample, now)) return null;
+    const fresh = isTelemetryFresh('isolar',sampleTime(sample),now.getTime());
     return {
       key: site.siteKey,
+      available: fresh,
+      stale: !fresh,
       sampledAt: new Date(sampleTime(sample)).toISOString(),
-      realtime: sanitizeMonitorRealtime(await present(site.id, sample.canonical))
+      realtime: fresh ? sanitizeMonitorRealtime(await present(site.id, sample.canonical)) : {}
     };
   }));
-  return { readOnly: true, refreshAfterSeconds: 120, sites: sites.filter(Boolean) };
+  return { readOnly: true, refreshAfterSeconds: 120, staleAfterSeconds: ISOLAR_MAX_AGE_MS/1000, sites: sites.filter(Boolean) };
 }

@@ -191,7 +191,7 @@ export default function MonitorView({
     {displayProfile.silk&&!fullscreen?<button type="button" className="monitor-silk-fullscreen" onClick={()=>void enterFullscreen()}><Expand/> Toca una vez para usar toda la pantalla</button>:null}
     <section className="monitor-stage">
       <div className="monitor-flow-column">
-        {unavailableMessage?<p className="monitor-source-unavailable" role="status">{unavailableMessage}</p>:<SimpleEnergyFlow data={data} history={history} today={today} gridLabel={gridLabel} pvCountOverride={pvCount} liveStatus={liveStatus} hideHeader presentationMode outputPriorityOverride={outputPriority} batteryBank={batteryBank} inverterProfile={inverterProfile} daySolarPotentialKwh={forecastTodayKwh}/>}
+        <SimpleEnergyFlow data={data} history={history} today={today} gridLabel={gridLabel} pvCountOverride={pvCount} liveStatus={liveStatus} unavailableMessage={unavailableMessage} hideHeader presentationMode outputPriorityOverride={outputPriority} batteryBank={batteryBank} inverterProfile={inverterProfile} daySolarPotentialKwh={forecastTodayKwh}/>
       </div>
     </section>
   </main>;

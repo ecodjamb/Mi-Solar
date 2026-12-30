@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { findSiteId, rest } from './archive.js';
 import { batterySocSnapshot, isPuertoMontt } from './batterySocStore.js';
+import { isTelemetryFresh } from '../src/utils/telemetryFreshness.js';
 
 const PLACEHOLDER = '--';
 const TZ = 'America/Santiago';
@@ -76,8 +77,13 @@ export async function readAlexaWidgetSnapshot({
     return total + (Math.max(0, Number(row?.pv1_w) || 0) + Math.max(0, Number(row?.pv2_w) || 0)) * hours / 1000;
   }, 0);
   const sampleMs = Date.parse(sample.sample_at);
-  const ageMs = Number.isFinite(sampleMs) ? now.getTime() - sampleMs : Infinity;
-  const stale = ageMs < -120000 || ageMs > 15 * 60 * 1000;
+  if (!isTelemetryFresh('isolar',sampleMs,now.getTime())) return {
+    ...emptySnapshot(),
+    sitio: puertoMontt ? 'Puerto Montt' : 'El Arrayán',
+    generadoHoy: `${generatedToday.toFixed(1).replace('.', ',')} kWh`,
+    estado: 'Dato atrasado',
+    sampledAt: sample.sample_at
+  };
   const gridActive = sample.grid_active === true || sample.grid_active === 1 || sample.grid_active === '1';
   const gridWatts = gridActive ? Number(sample.grid_w) || 0 : 0;
   const charging = Math.max(0, Number(sample.battery_charge_w) || 0);
@@ -100,7 +106,7 @@ export async function readAlexaWidgetSnapshot({
       : gridWatts < 0 ? 'EXPORTANDO A LA RED' : 'IMPORTANDO DE LA RED',
     generadoHoy: `${generatedToday.toFixed(1).replace('.', ',')} kWh`,
     esperadoHoy: PLACEHOLDER, progresoSolar: '0%', progresoSolarValor: 0,
-    tienePronostico: false, estado: stale ? 'Dato atrasado' : 'Actualizado',
+    tienePronostico: false, estado: 'Actualizado',
     hora: Number.isFinite(sampleMs) ? new Intl.DateTimeFormat('es-CL', {
       timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
     }).format(new Date(sampleMs)) : '--:--',

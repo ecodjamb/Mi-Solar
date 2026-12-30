@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { House, Info, PanelsTopLeft, RadioTower, Server, type LucideIcon } from 'lucide-react';
+import { Battery, House, Info, PanelsTopLeft, RadioTower, Server, type LucideIcon } from 'lucide-react';
 import type { DailyEnergy, HistoryRow, Realtime } from '../types';
 import {
   batteryChargePower,
@@ -232,7 +232,8 @@ function Node({ className, icon: Icon, indicator, title, showTitle = true, value
   </article>;
 }
 
-export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red activa',pvCountOverride,historical=false,dateLabel,liveStatus='Esperando datos',hideHeader=false,presentationMode=false,outputPriorityOverride=null,batteryBank=null,inverterProfile=null,daySolarPotentialKwh=null }: { data: Realtime; history: HistoryRow[]; today: DailyEnergy; gridLabel?:string;pvCountOverride?:1|2;historical?:boolean;dateLabel?:string;liveStatus?:string;hideHeader?:boolean;presentationMode?:boolean;outputPriorityOverride?:string|null;batteryBank?:BatteryBank|null;inverterProfile?:InverterProfile|null;daySolarPotentialKwh?:number|null }) {
+export default function SimpleEnergyFlow({ data: sample, history, today, gridLabel='Red activa',pvCountOverride,historical=false,dateLabel,liveStatus='Esperando datos',unavailableMessage,hideHeader=false,presentationMode=false,outputPriorityOverride=null,batteryBank=null,inverterProfile=null,daySolarPotentialKwh=null }: { data: Realtime; history: HistoryRow[]; today: DailyEnergy; gridLabel?:string;pvCountOverride?:1|2;historical?:boolean;dateLabel?:string;liveStatus?:string;unavailableMessage?:string;hideHeader?:boolean;presentationMode?:boolean;outputPriorityOverride?:string|null;batteryBank?:BatteryBank|null;inverterProfile?:InverterProfile|null;daySolarPotentialKwh?:number|null }) {
+  const data=unavailableMessage?{}:sample;
   const p1 = pvPower(data, 1), p2 = pvPower(data, 2), solar = p1 + p2;
   const load = loadPower(data), rawGrid = gridPower(data), gridState=gridUsage(data), grid = effectiveGridPower(data);
   const charge = batteryChargePower(data), discharge = batteryDischargePower(data);
@@ -385,11 +386,11 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
   return <section className={`panel simple-flow-panel${hideHeader?' is-headerless':''}${presentationMode?' is-monitor-presentation':''}`}>
     {!hideHeader?<header className="section-head"><div><small>{historical?'Flujo histórico':'Flujo instantáneo'}</small><h2>{historical?dateLabel:'Tu sistema ahora'}</h2></div><span className={`status-dot ${liveStatus==='En línea'?'is-fresh':'is-stale'}`}>{historical?'Sin animación':liveStatus}</span></header>:null}
     <div className="simple-energy-flow">
-      <Node className="simple-solar" icon={PanelsTopLeft} title={pvCount === 2 ? 'Paneles · PV1 + PV2' : 'Paneles'} value={pv1Known||(pvCount===2&&pv2Known)?watts(solar):'—'} status={solarStatus} accumulated={<><span>Hoy: {kwh(today.solar)} · PV1 {kwh(today.pv1)}{pvCount === 2 ? ` · PV2 ${kwh(today.pv2)}` : ''}</span>{daySolarPotentialKwh!=null?<small>Producción prevista hoy: <b>{kwh(daySolarPotentialKwh)}</b></small>:null}</>} details={solarDetails}/>
+      <Node className="simple-solar" icon={PanelsTopLeft} title={pvCount === 2 ? 'Paneles · PV1 + PV2' : 'Paneles'} value={!unavailableMessage&&(pv1Known||(pvCount===2&&pv2Known))?watts(solar):'—'} status={unavailableMessage?'Sin datos':solarStatus} accumulated={<><span>Hoy: {kwh(today.solar)} · PV1 {kwh(today.pv1)}{pvCount === 2 ? ` · PV2 ${kwh(today.pv2)}` : ''}</span>{daySolarPotentialKwh!=null?<small>Producción prevista hoy: <b>{kwh(daySolarPotentialKwh)}</b></small>:null}</>} details={unavailableMessage?[]:solarDetails}/>
       <Node className={`simple-battery${presentationMode ? '' : ' is-home-battery'}${estimatedSoc ? ' has-precise-soc' : ''}${socTone ? ` soc-tone-${socTone}` : ''}`}
-        indicator={<BatterySocIcon soc={soc}/>} title="Batería" showTitle={presentationMode} value={socLabel}
+        indicator={unavailableMessage?<Battery aria-hidden="true"/>:<BatterySocIcon soc={soc}/>} title="Batería" showTitle={presentationMode} value={socLabel}
         subtitle={presentationMode ? batteryEnergyLabel : undefined}
-        status={data.batteryDataStale ? 'SOC desactualizado' : batteryStatus}
+        status={unavailableMessage?'Sin datos':data.batteryDataStale ? 'SOC desactualizado' : batteryStatus}
         accumulated={<>
           <span>Hoy: cargada {kwh(today.charge)} · entregada {kwh(today.discharge)}</span>
           {!presentationMode && batteryEnergyLabel && <div className="home-battery-energy battery-reserve-highlight">
@@ -398,17 +399,17 @@ export default function SimpleEnergyFlow({ data, history, today, gridLabel='Red 
           {estimatedSoc && <small>Última flotación base · {floatBaseLabel}</small>}
           {data.batteryDisplayEnergyIncomplete === true && <small>{batteryCoverage}</small>}
           {presentationMode && batteryConsistency && batteryBank && <BatteryConsistencyBadge check={batteryConsistency} bank={batteryBank}/>}
-        </>} details={batteryDetails}/>
+        </>} details={unavailableMessage?[]:batteryDetails}/>
       <article className="simple-inverter" tabIndex={0}>
-        <Server size={39}/><small className="simple-inverter-mode">Inversor <b>({outputPriority})</b></small><strong>{watts(inverterPower)}</strong><span>Operando</span>
+        <Server size={39}/><small className="simple-inverter-mode">Inversor <b>({outputPriority})</b></small><strong>{unavailableMessage?'—':watts(inverterPower)}</strong><span>{unavailableMessage?'Sin datos':'Operando'}</span>
         <div className={`simple-inverter-own-use${inverterMetrics.estimatedOwnConsumptionW == null ? ' is-unavailable' : ''}`}>
           <b>{inverterMetrics.estimatedOwnConsumptionW == null ? '—' : watts(inverterMetrics.estimatedOwnConsumptionW)}</b>
           <em>{inverterMetrics.estimatedOwnConsumptionW == null ? 'No estimable' : 'Consumo inversor estimado'}</em>
         </div>
-        <FlowDetails title="Inversor" details={inverterDetails}/>
+        <FlowDetails title="Inversor" details={unavailableMessage?[]:inverterDetails}/>
       </article>
-      <Node className="simple-house" icon={House} title="Consumo de la casa" value={watts(load)} status="Consumo instantáneo" accumulated={`Acumulado hoy: ${kwh(today.load)}`} details={houseDetails}/>
-      <Node className="simple-grid" icon={RadioTower} title={isGenerator?'Generador de respaldo':gridUnknown?'Desde la red':`${gridLabel} · estado 1`} value={gridUnknown?'—':watts(Math.abs(grid))} status={gridStatus} accumulated={isGenerator?`Hoy: aporte del generador ${kwh(today.gridImport)}`:`Hoy: importado activo ${kwh(today.gridImport)} · exportado ${kwh(today.gridExport)}`} details={gridDetails}/>
+      <Node className="simple-house" icon={House} title="Consumo de la casa" value={unavailableMessage?'—':watts(load)} status={unavailableMessage?'Sin datos':'Consumo instantáneo'} accumulated={`Acumulado hoy: ${kwh(today.load)}`} details={unavailableMessage?[]:houseDetails}/>
+      <Node className="simple-grid" icon={RadioTower} title={isGenerator?'Generador de respaldo':gridUnknown?'Desde la red':`${gridLabel} · estado 1`} value={unavailableMessage||gridUnknown?'—':watts(Math.abs(grid))} status={unavailableMessage?'Sin datos':gridStatus} accumulated={isGenerator?`Hoy: aporte del generador ${kwh(today.gridImport)}`:`Hoy: importado activo ${kwh(today.gridImport)} · exportado ${kwh(today.gridExport)}`} details={unavailableMessage?[]:gridDetails}/>
       <svg className="simple-flow-lines" viewBox="0 0 1000 620" preserveAspectRatio="none" aria-hidden="true">
         <path className={`sf-line sf-solar ${!historical&&solar > 5 ? 'active' : ''}`} d="M270 145 C390 145 410 270 480 300"/>
         <path className={`sf-line sf-battery ${!historical&&Math.max(charge, discharge) > 5 ? 'active' : ''}`} d={charge > discharge ? "M480 325 C410 355 390 485 270 485" : "M270 485 C390 485 410 355 480 325"}/>
