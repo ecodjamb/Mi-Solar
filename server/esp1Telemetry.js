@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { rest } from './archive.js';
+import { findSiteId, rest } from './archive.js';
 import { liveEsp1Sample } from './esp1Live.js';
 
 const queries = new Set(['QPIGS', 'QPIGS2', 'QPIRI', 'QMOD', 'QPIWS', 'QPI', 'QID', 'QVFW', 'QVFW2', 'QVFW3', 'QFLAG', 'QBOOT', 'QT', 'QDI', 'QET', 'QMCHGCR', 'QMUCHGCR', 'QOPM']);
@@ -23,6 +23,7 @@ export function esp1Row(body, device, now = Date.now()) {
   if (typeof frames.QPIGS !== 'string' || Object.entries(frames).some(([k,v]) =>
     !queries.has(k) || typeof v !== 'string' || !/^[ -~]{1,509}$/.test(v))) return null;
   const epoch = body.sampleEpoch;
+  if (body.backup != null && typeof body.backup !== 'boolean') return null;
   if (epoch != null && (!Number.isInteger(epoch) || epoch < 1700000000 || epoch * 1000 > now + 300000)) return null;
   // PI30 core fields only. Optional model-specific fields are preserved verbatim,
   // never guessed or promoted into canonical i.Solar telemetry.
@@ -30,7 +31,8 @@ export function esp1Row(body, device, now = Date.now()) {
   if (fields.length < metrics.length || !fields.slice(0,metrics.length).every(x => /^-?\d{1,8}(?:\.\d{1,4})?$/.test(x))) return null;
   const decoded = Object.fromEntries(metrics.map((name, i) => [name, Number(fields[i])]));
   return { device_id: device, sample_id: body.id, sampled_at: epoch == null ? null : new Date(epoch * 1000).toISOString(),
-    uptime_ms: body.uptimeMs, firmware_version: body.version, installation: body.site ?? null, frames, decoded };
+    uptime_ms: body.uptimeMs, firmware_version: body.version, installation: body.site ?? null, frames, decoded,
+    ...(body.backup === true ? { backup: true } : {}) };
 }
 
 export async function saveEsp1(row, write = rest) {
@@ -39,6 +41,15 @@ export async function saveEsp1(row, write = rest) {
   // replay in its historical minute without using it for the live display.
   const sample=liveEsp1Sample(row,row.installation,Date.parse(row.sampled_at));
   if (!sample) return {ok:true,duplicate:false,archived:false};
+  if (row.backup) {
+    const {backup, ...stored}=row;
+    const rows=await write('esp1_voltronic_samples?on_conflict=device_id,sample_id&select=sample_id', {
+      method:'POST', headers:{Prefer:'resolution=ignore-duplicates,return=representation'}, body:JSON.stringify(stored)
+    });
+    // Empty array is the acknowledgement for a known duplicate. Null is
+    // not an acknowledgement (e.g. storage not configured).
+    if (!Array.isArray(rows)) throw Object.assign(new Error('Respaldo ESP32-1 no disponible.'), {status:503});
+  }
   const result = await write('rpc/misolar_record_esp1_minute', {
     method: 'POST', body: JSON.stringify({
       p_installation:row.installation,p_sampled_at:row.sampled_at,
@@ -47,5 +58,22 @@ export async function saveEsp1(row, write = rest) {
   });
   if (result?.ok!==true||result.archived!==true||typeof result.duplicate!=='boolean')
     throw Object.assign(new Error('Archivo ESP32-1 no disponible.'), { status: 503 });
-  return {ok:true,duplicate:result.duplicate,archived:true};
+  return {ok:true,duplicate:result.duplicate,archived:true,...(row.backup?{backupArchived:true}:{})};
+}
+
+export async function readEsp1Backups(reference,start,end,{read=rest,lookup=findSiteId,offset=0}={}){
+  const from=Date.parse(start),to=Date.parse(end);
+  if(!Number.isFinite(from)||!Number.isFinite(to)||to<=from||to-from>26*3600_000)
+    throw Object.assign(new Error('Selecciona un solo día para recuperar el respaldo.'),{status:400});
+  if(!Number.isInteger(offset)||offset<0||offset>20_000)throw Object.assign(new Error('Posición de respaldo inválida.'),{status:400});
+  const id=Number(await lookup(reference));
+  const installation=id===2?'arrayan':id===3?'puerto-montt':null;
+  if(!installation)return [];
+  const query=new URLSearchParams({installation:'eq.'+installation,select:'sampled_at,sample_id,firmware_version,frames,decoded',
+    order:'sampled_at.asc,sample_id.asc',limit:'300',offset:String(offset)});
+  query.append('sampled_at','gte.'+new Date(from).toISOString());
+  query.append('sampled_at','lt.'+new Date(to).toISOString());
+  const page=await read('esp1_voltronic_samples?'+query);
+  if(!Array.isArray(page))throw Object.assign(new Error('Archivo ESP32-1 no disponible.'),{status:503});
+  return page;
 }
