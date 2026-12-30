@@ -40,7 +40,7 @@ import { extractFinancialReceipt } from '../server/financialReceiptAi.js';
 import { runAiChat } from '../server/aiChat.js';
 import { publicMonitorLiveSnapshot, publicMonitorSnapshot } from '../server/publicMonitor.js';
 import { authorizedAlexaWidgetRequest, readAlexaWidgetSnapshot } from '../server/alexaWidget.js';
-import { authorizeEsp1, esp1Row, saveEsp1 } from '../server/esp1Telemetry.js';
+import { authorizeEsp1, esp1Row, readEsp1Backups, saveEsp1 } from '../server/esp1Telemetry.js';
 import { esp1LiveFeed, esp1PublicConfig } from '../server/esp1Live.js';
 
 function sendJson(res, statusCode, body, extraHeaders = {}) {
@@ -554,7 +554,7 @@ export default async function handler(req, res) {
       } catch (cause) {
         archiveError = cause instanceof Error ? cause.message : 'No fue posible comprobar el archivo permanente.';
       }
-      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.25', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.26', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
     }
 
     if (method === 'POST' && route === 'automation/run') {
@@ -1074,6 +1074,15 @@ export default async function handler(req, res) {
       }, { 'Set-Cookie': sessionCookie(session) });
     }
 
+    const esp1Backup = route.match(/^devices\/([^/]+)\/esp1-backup$/);
+    if (method === 'GET' && esp1Backup) {
+      await authorizeStoredData(req,true);
+      const reference=decodeURIComponent(esp1Backup[1]);
+      if(!validDeviceReference(reference))return sendJson(res,400,{error:'Referencia de instalación inválida.'});
+      const offset=Number(req.query?.offset||0);
+      const rows=await readEsp1Backups(reference,String(req.query?.start||''),String(req.query?.end||''),{offset});
+      return sendJson(res,200,{source:'esp1',total:rows.length,nextOffset:rows.length===300?offset+300:null,rows});
+    }
     const archive = route.match(/^devices\/([^/]+)\/archive$/);
     if (method === 'GET' && archive) {
       await authorizeStoredData(req);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { authorizeEsp1, esp1Row, saveEsp1 } from '../server/esp1Telemetry.js';
+import { authorizeEsp1, esp1Row, readEsp1Backups, saveEsp1 } from '../server/esp1Telemetry.js';
 import handler from '../api/index.js';
 
 const device='0123456789ab';
@@ -63,4 +63,37 @@ test('HTTP route rejects unauthorized and invalid samples before storage',async(
   assert.equal(write.mock.callCount(),0);
   assert.deepEqual((await request('Bearer '+token,{...valid,version:'v0.3.8',kind:'sample',site:'arrayan'})).body,{ok:true,duplicate:false,archived:true});
   assert.equal(write.mock.callCount(),1);
+});
+
+test('a five-minute replay preserves original raw frames, site and timestamp before acknowledging',async()=>{
+  const row=esp1Row({...valid,version:'v0.3.9',kind:'sample',site:'puerto-montt',backup:true},device);
+  const calls=[];
+  const ack=await saveEsp1(row,async(path,options)=>{
+    calls.push(path);
+    if(path.startsWith('esp1_voltronic_samples')){
+      assert.match(options.headers.Prefer,/ignore-duplicates/);
+      const stored=JSON.parse(options.body);
+      assert.equal(stored.sampled_at,row.sampled_at);
+      assert.equal(stored.installation,'puerto-montt');
+      assert.deepEqual(stored.frames,valid.frames);
+      assert.ok(!('backup' in stored));
+      return [];
+    }
+    return {ok:true,archived:true,duplicate:true};
+  });
+  assert.equal(calls.length,2);
+  assert.deepEqual(ack,{ok:true,duplicate:true,archived:true,backupArchived:true});
+  await assert.rejects(saveEsp1(row,async()=>null),{status:503});
+});
+
+test('backups are searched by installation and original capture day',async()=>{
+  const start='2026-12-29T03:00:00Z',end='2026-12-30T03:00:00Z';
+  const rows=await readEsp1Backups('site:2',start,end,{lookup:async()=>2,read:async(path)=>{
+    const uri=new URL('https://storage.invalid/'+path);
+    assert.equal(uri.searchParams.get('installation'),'eq.arrayan');
+    assert.deepEqual(uri.searchParams.getAll('sampled_at'),['gte.2026-12-29T03:00:00.000Z','lt.2026-12-30T03:00:00.000Z']);
+    return [{sample_id:valid.id}];
+  }});
+  assert.equal(rows.length,1);
+  await assert.rejects(readEsp1Backups('site:2',end,start),{status:400});
 });

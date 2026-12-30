@@ -1,3 +1,7 @@
+# Mi Solar v8.81.26
+
+- Recupera los respaldos de cinco minutos del ESP32‑1 con la fecha y la instalación originales, sin duplicar lecturas ni sobrescribir i.Solar. En el historial se puede descargar el respaldo del día.
+
 # Mi Solar v8.81.25
 
 - Caducidad de valores en vivo: ESP32‑1 a los 15 segundos; i.Solar a los 15 minutos. El selector manual no cambia de fuente al caducar; muestra rayas y conserva el historial.
