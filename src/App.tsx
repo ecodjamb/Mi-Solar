@@ -43,7 +43,7 @@ const emptyEnergy:DailyEnergy={date:'',solar:0,pv1:0,pv2:0,load:0,grid:0,gridImp
 type StoredSolarForecast={date:string;forecastKwh:number;legacyForecastKwh?:number|null;radiationKwhM2:number;locked:boolean;lockedAt:string|null;rawForecastKwh?:number;accuracyFactor?:number;accuracySampleDays?:number;sourceLabel?:string;calibrationMethod?:string;referenceDate?:string|null;referenceRadiationKwhM2?:number|null;referenceEnergyKwh?:number|null};
 type ForecastRevision={date:string;forecastKwh:number;legacyForecastKwh?:number|null;radiationKwhM2:number;observedAt:string};
 type SolarForecastResponse={today:StoredSolarForecast|null;tomorrow:StoredSolarForecast|null;days?:StoredSolarForecast[];revisions:Record<string,ForecastRevision[]>;lockTimeChile:string;revisionIntervalHours?:number};
-import { presentEsp1, useEsp1Live } from './utils/esp1Live';
+import { newestSoc, presentEsp1, useEsp1Live, usePuertoMonttSoc } from './utils/esp1Live';
 import { isTelemetryFresh } from './utils/telemetryFreshness';
 type DisplaySource='auto'|'esp1'|'misolar';
 const sampleTimeOf=(data:Realtime)=>parseApiTime(data.currentTime??data.createTime??data.collectTime??data.dataTime??data.time);
@@ -213,7 +213,10 @@ export default function App(){
   const isolarFresh=isTelemetryFresh('isolar',isolarTime);
   const flowFresh=usingEsp?Boolean(espSample):isolarFresh;
   const flowUnavailable=flowFresh?undefined:usingEsp?'Sin datos recientes del ESP32‑1':'Sin datos recientes de i.Solar';
-  const flowRealtime=flowFresh?(usingEsp&&espSample?presentEsp1(espSample,profile.key,validatedRealtime):validatedRealtime):{};
+  const independentSoc=usePuertoMonttSoc(Boolean(auth&&profile.key==='puerto-montt'&&(page==='home'||monitorMode)));
+  const pmSoc=profile.key==='puerto-montt'?newestSoc(espSample?.realtime||{},independentSoc,validatedRealtime):{};
+  const flowRealtime=flowFresh?{...(usingEsp&&espSample?presentEsp1(espSample,profile.key,validatedRealtime):validatedRealtime),...pmSoc}
+    :Object.keys(pmSoc).length?{...pmSoc,batteryDataStale:true}:{};
   const flowTime=usingEsp?espSample?.sampledAt:validatedRealtime.currentTime||validatedRealtime.createTime;
   const sourceOptions=<><option value="auto">Automático</option><option value="esp1">ESP32‑1</option><option value="misolar">Mi Solar · i.Solar</option></>;
   const domoticsTelemetry=useMemo(()=>{

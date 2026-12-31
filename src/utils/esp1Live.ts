@@ -44,17 +44,53 @@ async function loadFeed():Promise<LiveFeed|null>{
   const response=await fetch('/api/public/esp1-live',{credentials:'omit',signal:AbortSignal.timeout(4_500)});
   return response.ok?await response.json() as LiveFeed:null;
 }
+const socFields=['batterySoc','batterySocCalculated','batteryDisplaySoc','batteryDisplaySocMethod','batterySocScale','batterySocVersion',
+  'batteryDisplayEnergyAvailableWh','batteryDisplayEnergyRemainingWh','batteryDisplayEnergyIncomplete',
+  'batteryDisplayGapEstimatedWh','batteryDisplayGapProvisional','batteryFloatBaseAt','batterySocWarning','batterySocColor',
+  'batterySocLastUpdate','batteryDataStale','batterySocSource','batterySocConfidence','batterySocPendingCalibration',
+  'batteryAvailableWh','batteryUsableCapacityWh','batteryTodayChargeWh','batteryTodayDischargeWh','batteryEnergyStatus','batterySocRecalculating'];
+export function socOnly(source:Realtime={}):Realtime{
+  if(source.batterySocScale!=='usable'||typeof source.batteryDisplaySoc!=='number')return {};
+  const data=Object.fromEntries(socFields.filter(k=>Object.hasOwn(source,k)).map(k=>[k,source[k]]));
+  return {...data,batteryCapacity:source.batteryDisplaySoc};
+}
+export function newestSoc(...sources:Realtime[]):Realtime {
+  const selected=sources.map(socOnly).filter(s=>typeof s.batteryDisplaySoc==='number')
+    .sort((a,b)=>(Date.parse(String(b.batterySocLastUpdate))||0)-(Date.parse(String(a.batterySocLastUpdate))||0))[0];
+  return selected?{...selected,batteryDataStale:selected.batteryDataStale===true||Date.now()-(Date.parse(String(selected.batterySocLastUpdate))||0)>120000}:{};
+}
 export function presentEsp1(sample:LiveSample,site:string,fallback:Realtime={}):Realtime{
   if(site!=='puerto-montt')return sample.realtime;
-  const fields=['batterySocCalculated','batteryDisplaySoc','batteryDisplaySocMethod',
-    'batteryDisplayEnergyAvailableWh','batteryDisplayEnergyRemainingWh','batteryDisplayEnergyIncomplete',
-    'batteryDisplayGapEstimatedWh','batteryDisplayGapProvisional','batteryFloatBaseAt','batterySocWarning','batterySocColor',
-    'batterySocLastUpdate','batteryDataStale'];
-  const soc=Object.fromEntries(fields.filter(key=>Object.hasOwn(fallback,key)).map(key=>[key,fallback[key]]));
-  const last=Date.parse(String(soc.batterySocLastUpdate||fallback.currentTime||''));
-  if(soc.batteryDisplaySocMethod==='wh'&&typeof soc.batteryDisplaySoc==='number')
-    return {...sample.realtime,...soc,batteryDataStale:soc.batteryDataStale===true||!Number.isFinite(last)||Date.now()-last>6*60_000};
+  const soc=newestSoc(sample.realtime,fallback);
+  const last=Date.parse(String(soc.batterySocLastUpdate||''));
+  if(typeof soc.batteryDisplaySoc==='number')
+    return {...sample.realtime,...soc,batteryDataStale:soc.batteryDataStale===true||!Number.isFinite(last)||Date.now()-last>2*60_000};
   return {...sample.realtime,batterySocCalculated:null};
+}
+// SOC has a separate clock from the inverter and remains visible with an
+// explicit estimate when both live channels are unavailable.
+export function usePuertoMonttSoc(enabled:boolean):Realtime{
+  const [soc,setSoc]=useState<Realtime>({});
+  useEffect(()=>{
+    if(!enabled){setSoc({});return;}
+    let stopped=false,busy=false;
+    const tick=async()=>{
+      if(stopped||busy||document.visibilityState!=='visible')return;
+      busy=true;
+      try{
+        const r=await fetch('/api/public/pm-soc',{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(5000)});
+        if(r.ok&&!stopped){const value=await r.json() as Realtime; if(value.batterySocScale==='usable')setSoc(value);}
+      }catch{/* Preserve the last known value, not a fictitious zero. */}
+      finally{busy=false;}
+    };
+    void tick();
+    const timer=window.setInterval(()=>void tick(),60000);
+    const resume=()=>void tick();
+    document.addEventListener('visibilitychange',resume);
+    window.addEventListener('online',resume);
+    return()=>{stopped=true;window.clearInterval(timer);document.removeEventListener('visibilitychange',resume);window.removeEventListener('online',resume);};
+  },[enabled]);
+  return soc;
 }
 export function useEsp1Live(enabled:boolean){
   const [feed,setFeed]=useState<LiveFeed|null>(null);

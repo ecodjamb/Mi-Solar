@@ -1,3 +1,4 @@
+import { currentUsefulSoc, publicUsefulSoc } from '../server/usableSocStore.js';
 import { readPollPolicy } from '../server/pollPolicy.js';
 import { md5, tumRequest } from '../server/tumcapp.js';
 import { clearCookie, openSession, sessionCookie, SESSION_IDLE_MS } from '../server/session.js';
@@ -215,6 +216,10 @@ export default async function handler(req, res) {
       return sendJson(res, 200, await readAlexaWidgetSnapshot());
     }
 
+    if (method === 'GET' && route === 'public/pm-soc') {
+      const result=await currentUsefulSoc();
+      return sendJson(res,200,publicUsefulSoc(result?.telemetry),{'Cache-Control':'public, s-maxage=20','X-Content-Type-Options':'nosniff'});
+    }
     if (method === 'GET' && route === 'public/esp1-live-config') {
       return sendJson(res, 200, esp1PublicConfig(), {
         'Cache-Control': 'public, max-age=300, s-maxage=300',
@@ -554,7 +559,7 @@ export default async function handler(req, res) {
       } catch (cause) {
         archiveError = cause instanceof Error ? cause.message : 'No fue posible comprobar el archivo permanente.';
       }
-      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.26', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
+      return sendJson(res, 200, { ok: true, service: 'mi-solar-vercel-backend', version: '8.81.27', archiveConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY && process.env.MISOLAR_DB_KEY), archiveAuthorized, archiveSeriesAuthorized, pollPolicyAuthorized, archiveError, aiConfigured: Boolean(process.env.OPENAI_API_KEY), tuyaConfigured: tuyaConfiguration().configured, automationConfigured: Boolean(process.env.CRON_SECRET && process.env.AUTOMATION_CREDENTIALS_KEY), pushConfigured: push.configured, pushKeyValid: push.valid, time: new Date().toISOString() });
     }
 
     if (method === 'POST' && route === 'automation/run') {

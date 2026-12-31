@@ -1,7 +1,9 @@
 import { canonicalToLegacy } from './canonicalTelemetry.js';
 import { latestCanonical, providerHistory, providerHistorySeries, publicProviderCatalog, SOLAR_PROVIDER } from './providerStore.js';
 import { storedForecastForDate } from './solarProjection.js';
-import { presentBatteryCanonical, presentSocHistory } from './batterySocStore.js';
+import { presentBatteryCanonical, presentSocHistory, isPuertoMontt } from './batterySocStore.js';
+import { currentUsefulSoc, publicUsefulSoc, monitorUsefulSoc } from './usableSocStore.js';
+import { esp1LiveFeed } from './esp1Live.js';
 import { ISOLAR_MAX_AGE_MS, isTelemetryFresh } from '../src/utils/telemetryFreshness.js';
 
 const SITE_TIME_ZONE = 'America/Santiago';
@@ -15,7 +17,7 @@ const PUBLIC_REALTIME_FIELDS = [
   'batteryFloatBaseAt', 'batteryDisplayGapEstimatedWh', 'batteryDisplayGapProvisional',
   'batteryLow', 'batteryCritical', 'batteryAutonomyMinutes',
   'batteryRemainingWh', 'batteryAvailableWh',
-  'batterySocMethod', 'batterySocConfidence', 'batterySocLastUpdate', 'batteryDataStale', 'batterySocPendingCalibration',
+  'batterySocMethod', 'batterySocScale', 'batterySocVersion', 'batterySocSource', 'batteryUsableCapacityWh', 'batterySocConfidence', 'batterySocLastUpdate', 'batteryDataStale', 'batterySocPendingCalibration',
   'batterySocPendingSynchronization', 'batteryFloatState', 'batteryFloatProgress',
   'acOutputVoltage', 'acOutputFrequency', 'inverterTemperature', 'radiatorTemperature', 'statusInverter',
   'fault1', 'warning1', 'workMode', 'outputSourcePriority', 'deviceModel', 'mainCpuFirmware',
@@ -48,12 +50,14 @@ export function sanitizeMonitorRealtime(canonical) {
   // Monitor 1 firmware reads batteryCapacity; some builds read batterySocCalculated.
   // Keep those names but publish only the Puerto Montt Wh model on this public feed.
   const soc = row.batteryDisplaySocMethod === 'wh' && Number.isFinite(row.batteryDisplaySoc)
-    ? row.batteryDisplaySoc : null;
-  return { ...row, batteryCapacity: soc, batterySoc: soc, batterySocCalculated: soc };
+    ? monitorUsefulSoc(row.batteryDisplaySoc) : null;
+  return { ...row, batteryDisplaySoc:soc,batteryCapacity: soc, batterySoc: soc, batterySocCalculated: soc };
 }
 
 export function sanitizeMonitorHistory(row) {
-  return pickPublicFields(row || {}, PUBLIC_HISTORY_FIELDS);
+  const result=pickPublicFields(row || {}, PUBLIC_HISTORY_FIELDS);
+  if(row?.batterySocScale==='usable') result.batteryCapacity=monitorUsefulSoc(row.batteryCapacity);
+  return result;
 }
 
 function chileDate(now = new Date()) {
@@ -129,9 +133,14 @@ export async function freshestSavedSample(site, now, { readLatest = latestCanoni
 
 async function publicSiteSnapshot(site, today, from, to, now) {
   const latest = await freshestSavedSample(site, now);
-  if (!latest) {
-    return { id: site.id, key: site.siteKey, name: site.name, available: false, realtime: {}, history: [], forecastTodayKwh: null };
+  const pm=isPuertoMontt(site.id);
+  const esp=pm?await esp1LiveFeed(now.getTime()).then(v=>v.sites['puerto-montt']).catch(()=>null):null;
+  const socOnly=pm?await currentUsefulSoc(undefined,now.getTime()).then(v=>publicUsefulSoc(v?.telemetry)).catch(()=>({})):{};
+  if (!latest&&!esp) {
+    return { id: site.id, key: site.siteKey, name: site.name, available: false, realtime: socOnly, history: [], forecastTodayKwh: null };
   }
+  if(!latest&&esp)return {id:site.id,key:site.siteKey,name:site.name,available:true,provider:'esp1',sampledAt:esp.sampledAt,
+    realtime:{...pickPublicFields(esp.realtime,PUBLIC_REALTIME_FIELDS),...socOnly},history:[],forecastTodayKwh:null};
   const fresh = isTelemetryFresh('isolar',sampleTime(latest.sample),now.getTime());
   const [history, forecast, canonical] = await Promise.all([
     providerHistorySeries(site.siteKey, latest.provider, from, to, 'hour')
@@ -143,11 +152,11 @@ async function publicSiteSnapshot(site, today, from, to, now) {
     id: site.id,
     key: site.siteKey,
     name: site.name,
-    available: fresh,
-    stale: !fresh,
-    provider: latest.provider,
-    sampledAt: new Date(sampleTime(latest.sample)).toISOString(),
-    realtime: fresh ? sanitizeMonitorRealtime(canonical) : {},
+    available: fresh||!!esp,
+    stale: !fresh&&!esp,
+    provider: fresh?latest.provider:esp?'esp1':latest.provider,
+    sampledAt: fresh?new Date(sampleTime(latest.sample)).toISOString():esp?.sampledAt??new Date(sampleTime(latest.sample)).toISOString(),
+    realtime: fresh?{...sanitizeMonitorRealtime(canonical),...socOnly}:esp?{...pickPublicFields(esp.realtime,PUBLIC_REALTIME_FIELDS),...socOnly}:socOnly,
     history: history.map(sanitizeMonitorHistory),
     forecastTodayKwh: forecast?.forecastKwh != null && forecast.forecastKwh !== '' && Number.isFinite(Number(forecast.forecastKwh)) ? Number(forecast.forecastKwh) : null
   };
@@ -181,14 +190,16 @@ export async function publicMonitorLiveSnapshot(now = new Date(), {
     site.providers?.some(item => item.enabled && item.provider === SOLAR_PROVIDER)
   ).map(async site => {
     const sample = await readLatest(site.id, SOLAR_PROVIDER, { latestOnly: true });
-    if (!hasMonitorTelemetry(sample, now)) return null;
+    const pm=isPuertoMontt(site.id);
+    const socOnly=pm?await currentUsefulSoc(undefined,now.getTime()).then(v=>publicUsefulSoc(v?.telemetry)).catch(()=>({})):{};
+    if (!hasMonitorTelemetry(sample, now)) return pm?{key:site.siteKey,available:false,stale:true,realtime:socOnly}:null;
     const fresh = isTelemetryFresh('isolar',sampleTime(sample),now.getTime());
     return {
       key: site.siteKey,
       available: fresh,
       stale: !fresh,
       sampledAt: new Date(sampleTime(sample)).toISOString(),
-      realtime: fresh ? sanitizeMonitorRealtime(await present(site.id, sample.canonical)) : {}
+      realtime: fresh ? {...sanitizeMonitorRealtime(await present(site.id, sample.canonical)),...socOnly} : socOnly
     };
   }));
   return { readOnly: true, refreshAfterSeconds: 120, staleAfterSeconds: ISOLAR_MAX_AGE_MS/1000, sites: sites.filter(Boolean) };

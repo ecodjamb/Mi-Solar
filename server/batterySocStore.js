@@ -1,4 +1,6 @@
 import { rest } from './archive.js';
+import { currentUsefulSoc, recordUsefulISolar, usefulSocHistory, historicalUsefulSoc } from './usableSocStore.js';
+import { PM_CAPACITY_WH, PM_RESERVE_WH, PM_USABLE_WH, PM_CHARGE_EFFICIENCY } from './usableSoc.js';
 import { DEFAULT_SOC, energyComparisonTelemetry, nextSoc, SOC_VERSION, socTelemetry, upgradeSocSettings, validateSocConfig } from './batterySoc.js';
 
 export const PUERTO_MONTT_SITE = 3;
@@ -32,6 +34,8 @@ async function append(kind, transform, actor = null) {
 
 export async function recordBatterySoc(site, canonical, source) {
   if (!isPuertoMontt(site.id) || !isPuertoMontt(site.device_sn) || canonical.quality?.energy_balance?.status === 'inconsistent') return;
+  // The previous Ah engine stays diagnostic, not an alternate visible SOC.
+  if(source==='isolar') await recordUsefulISolar(canonical).catch(error=>console.error('[PM SOC] respaldo iSolar',String(error?.message||error)));
   await append('sample', (previous, settings) => {
     const state = nextSoc(previous, canonical, source, settings);
     return state && { state, settings };
@@ -39,11 +43,16 @@ export async function recordBatterySoc(site, canonical, source) {
 }
 
 export async function batterySocSnapshot(includeDiagnostic = false, includeComparison = includeDiagnostic) {
-  const row = await latest();
-  return { settings: row?.settings ?? DEFAULT_SOC,
-    telemetry: { ...socTelemetry(row?.state, row?.settings),
+  const [row, useful] = await Promise.all([latest(),currentUsefulSoc()]);
+  const legacy=socTelemetry(row?.state,row?.settings);
+  const diagnostics={batterySocAh:legacy.batterySoc,batterySocAhRemainingWh:legacy.batteryRemainingWh};
+  return { settings: row?.settings ?? DEFAULT_SOC, socStartedAt:useful?.startedAt??null,
+    telemetry: { ...legacy,
       ...(includeComparison ? energyComparisonTelemetry(row?.state, row?.settings) : {}),
-      ...(includeDiagnostic ? diagnostic(row) : {}) },
+      ...(includeDiagnostic ? diagnostic(row) : {}), ...diagnostics,
+      ...(useful?.telemetry??{batterySoc:null,batterySocCalculated:null,batteryDisplaySoc:null,batteryDisplaySocMethod:null,batteryDataStale:true}),
+      batteryEnergyDifferencePp:useful?.telemetry?.batterySoc==null||legacy.batterySoc==null?null:
+        useful.telemetry.batterySoc-Math.max(0,Math.min(100,(legacy.batterySoc/100*PM_CAPACITY_WH-PM_RESERVE_WH)/PM_USABLE_WH*100)) },
     ...(includeComparison ? { energyCycles: row?.state?.energyComparison?.completed ?? [] } : {}) };
 }
 
@@ -56,6 +65,8 @@ export async function configureBatterySoc(input, actor) {
   }
   const row = await append('settings', (state, settings) => {
     const next = input.action === 'restore' ? DEFAULT_SOC : validateSocConfig(input.settings);
+    if(next.nominalWh!==PM_CAPACITY_WH||next.reserve!==20||next.energyChargeEfficiency!==PM_CHARGE_EFFICIENCY||next.floatV!==27.4)
+      throw Object.assign(new Error('Base SOC útil fija: 11.520 Wh, reserva 20%, eficiencia 95% y flotación 27,4 V.'),{status:400});
     if (!state) return { state, settings: next };
     const newFloat = settings.floatV !== next.floatV || settings.floatToleranceV !== next.floatToleranceV;
     const changedCapacity = settings.effectiveAh !== next.effectiveAh;
@@ -64,27 +75,31 @@ export async function configureBatterySoc(input, actor) {
       ...(newFloat || changedCapacity ? { soc: null, synchronization: null, calibration: null, method: 'awaiting-float', confidence: 'insufficient' } : {})
     }, settings: next };
   }, actor);
-  return { settings: row.settings, telemetry: socTelemetry(row.state, row.settings) };
+  return batterySocSnapshot(true);
 }
 
 export async function batterySocHistory() {
   const now = new Date();
   const since = new Date(now.getTime() - 366*86_400_000).toISOString();
-  const [rows, events, snapshot, days] = await Promise.all([
+  const [rows, events, snapshot, days, newPoints] = await Promise.all([
     rest(`${TABLE}?select=sampled_at,state,settings,algorithm_version&kind=eq.sample&order=sampled_at.desc&limit=576`),
     rest(`${TABLE}?select=recorded_at,kind,state,settings&or=(kind.neq.sample,state->>calibrationEvent.not.is.null)&order=revision.desc&limit=30`),
     batterySocSnapshot(true),
-    readBuckets(since, now.toISOString(), 'day')
+    readBuckets(since, now.toISOString(), 'day'), usefulSocHistory()
   ]);
   return {
     ...snapshot,
-    points: (rows || []).reverse().map((row) => {
+    points: [...(rows || []).reverse().filter(row=>!snapshot.socStartedAt||Date.parse(row.sampled_at)<Date.parse(snapshot.socStartedAt)).map((row) => {
       const settings = upgradeSocSettings(row.settings,row.algorithm_version);
       const sampledAt = Date.parse(row.sampled_at);
-      return { at: row.sampled_at, ...socTelemetry(row.state, settings, sampledAt, { historical: true }),
+      const legacy=socTelemetry(row.state, settings, sampledAt, { historical: true });
+      const soc=historicalUsefulSoc(row.state);
+      return { at: row.sampled_at, ...legacy,
         ...energyComparisonTelemetry(row.state, settings, sampledAt, { historical: true }),
-        ...diagnostic(row), batteryCalibrationEvent: row.state?.calibrationEvent ?? null };
-    }),
+        ...diagnostic(row), batterySocAh:legacy.batterySoc,
+        batteryDisplaySoc:soc,batterySoc:soc,batterySocCalculated:soc,batteryEnergySoc:soc,
+        batteryCalibrationEvent: row.state?.calibrationEvent ?? null };
+    }),...newPoints],
     events: (events || []).map(({ recorded_at: at, kind, state, settings }) => ({ at, kind: state?.calibrationEvent ? 'manual' : kind, method: state?.method, soc: state?.soc, settings: kind === 'settings' ? settings : undefined })),
     statistics: {
       daily: summarize(days, 10),
@@ -133,7 +148,7 @@ function bucketTime(at, resolution) {
 }
 
 async function readBuckets(from, to, resolution) {
-  const rows = await rest('rpc/misolar_soc_buckets', {
+  const rows = await rest('rpc/misolar_pm_soc_v4_buckets', {
     method: 'POST', body: JSON.stringify({ p_from: from, p_to: to, p_resolution: resolution })
   }).catch(() => []);
   return rows || [];
@@ -148,7 +163,8 @@ export async function batterySocBuckets(site, from, to, resolution) {
 export function presentSocRow(row, soc) {
   const result = { ...row };
   for (const key of ['batteryCapacity','batterySoc','soc','batteryPercent']) delete result[key];
-  return { ...result, batteryCapacity: soc, batterySoc: soc, batterySocCalculated: soc,
+  return { ...result, batteryCapacity: soc, batterySoc: soc, batterySocCalculated: soc, batteryDisplaySoc:soc, batterySocScale:'usable',batteryDisplaySocMethod:'wh',
+    batteryDisplayEnergyAvailableWh:soc==null?null:soc/100*PM_USABLE_WH,
     batterySocWarning: soc != null && soc < 30 };
 }
 

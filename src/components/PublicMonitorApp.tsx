@@ -5,7 +5,7 @@ import type { Device, HistoryRow, Realtime } from '../types';
 import { dailyEnergy, formatClock, formatDate, inverterOutputPriority } from '../utils/energy';
 import { ARRAYAN_BATTERY_BANK, ARRAYAN_INVERTER } from '../utils/equipmentElectrical';
 import { siteProfile } from '../utils/site';
-import { presentEsp1, useEsp1Live } from '../utils/esp1Live';
+import { newestSoc, presentEsp1, useEsp1Live, usePuertoMonttSoc } from '../utils/esp1Live';
 import { isTelemetryFresh } from '../utils/telemetryFreshness';
 
 type PublicMonitorSite={
@@ -118,6 +118,7 @@ export default function PublicMonitorApp(){
 
   const site=payload?.sites.find(item=>item.key===selected)||payload?.sites.find(item=>item.available)||payload?.sites[0];
   const profile=siteProfile(site?.name||'');
+  const independentSoc=usePuertoMonttSoc(profile.key==='puerto-montt');
   // The public catalog uses site:2/site:3; the ESP feed uses installation slugs.
   const espSample=site?espLive.site(profile.key):null;
   const preferSaved=source==='misolar'||(source==='auto'&&!espSample);
@@ -148,7 +149,8 @@ export default function PublicMonitorApp(){
 
   const showEsp=!preferSaved;
   const missing=showEsp?!espSample:!savedIsFresh(saved);
-  const data=missing?{}:showEsp&&espSample?presentEsp1(espSample,profile.key,saved.realtime):saved.realtime;
+  const soc=profile.key==='puerto-montt'?newestSoc(espSample?.realtime||{},independentSoc,saved.realtime):{};
+  const data=missing?{...soc,batteryDataStale:true}:{...(showEsp&&espSample?presentEsp1(espSample,profile.key,saved.realtime):saved.realtime),...soc};
   const liveStatus=missing?'Sin datos':'En línea';
   const priority=inverterOutputPriority(data);
   return <MonitorView

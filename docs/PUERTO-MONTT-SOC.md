@@ -1,3 +1,45 @@
+# SOC útil Puerto Montt — motor 4.0.0
+
+Desde v8.81.27, el SOC visible de Puerto Montt se calcula por energía útil:
+`max(0,min(100,(saldo físico Wh - 2304)/9216*100))`. Capacidad física de
+referencia 11520 Wh; reserva 2304 Wh; recarga acreditada 95%. Se preserva el
+saldo físico incluso por debajo de la reserva. El porcentaje visible es entero,
+sin redondear internamente el saldo ni los intervalos. No afecta El Arrayán.
+
+ESP1 archiva puntos PI30 independientes (tiempo de captura, tensión, amperajes
+directos, PV y carga). Dos puntos válidos separados hasta 15 s delimitan un
+intervalo; se integra V×I con tiempo real y se separan carga/descarga al cruzar
+cero. iSolar delimita intervalos de respaldo de hasta 10 min, únicamente en
+tramos no cubiertos por ESP1 y con corriente medida. Sin ambos, se estima una
+descarga a partir del perfil diurno/nocturno y última descarga (+30%, mínimo
+200 W antes del margen); no se acredita carga no medida. El perfil se conserva
+desde la versión previa y se actualiza con mediciones.
+
+La base se migra desde el último saldo Wh calibrado, nunca se reinicia
+arbitrariamente. Se conservan historial, configuración y motor Ah anterior como
+diagnóstico. Diez minutos continuos de flotación (27.4 V ±0.05, 0 A, alimentación
+comprobable) después de una recarga medida de al menos 10 Wh permiten volver a
+calibrar; un corte invalida la evidencia pendiente. El 0% visible no equivale a
+batería físicamente vacía. Una lectura ausente no se convierte en cero.
+
+Supabase conserva los puntos de cada minuto junto al archivo existente y
+checkpoints compactos. El motor recomputa desde el checkpoint anterior a una
+muestra tardía, por bloques de hasta seis horas; un contador de cambios y CAS
+evitan carreras y duplicados. El histórico corregido no sobrescribe el histórico
+anterior a la activación. Una estimación abierta se calcula sin persistir y se
+reemplaza por el cálculo confirmado al recuperar datos. No es posible
+reconstruir mediciones que el dispositivo no guardó o transmitió, y el perfil
+no prueba el consumo real. Un respaldo local de 5 minutos permite
+reconciliación parcial; no se cambia el firmware de ESP1.
+
+La API privada conserva precisión; el monitor público y pantallas muestran
+enteros. Se publica solamente el saldo y calidad, no los puntos privados.
+Las vistas muestran una estimación marcada si ambas fuentes se caen mientras
+el servidor sigue accesible; sin internet en el cliente se conserva el último
+saldo recibido, marcado desactualizado.
+
+## Descripción del motor anterior (diagnóstico y migración)
+
 # SOC Mi Solar en Puerto Montt
 
 El motor se ejecuta tras respaldar la telemetría de Puerto Montt. Usa la instalación

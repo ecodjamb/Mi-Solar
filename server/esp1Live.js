@@ -23,8 +23,8 @@ export function liveEsp1Sample(row,site,now=Date.now()){
     ['acOutputFrequency','outputFrequencyHz',0,70],['gridVoltage','gridVoltageV',0,300],
     ['gridFrequency','gridFrequencyHz',0,70],['inverterTemperature','heatsinkTempC',-40,150]
   ]) if(bounded(d[key],min,max)) data[out]=d[key];
-  if(bounded(d.batteryChargeA,0,999)) data.batteryChargingPower=d.batteryChargeA*d.batteryVoltageV;
-  if(bounded(d.batteryDischargeA,0,999)) data.batteryDischargingPower=d.batteryDischargeA*d.batteryVoltageV;
+  if(bounded(d.batteryChargeA,0,999)) {data.batteryChargingPower=d.batteryChargeA*d.batteryVoltageV; if(site==='puerto-montt')data.batteryChargeCurrent=d.batteryChargeA;}
+  if(bounded(d.batteryDischargeA,0,999)) {data.batteryDischargingPower=d.batteryDischargeA*d.batteryVoltageV; if(site==='puerto-montt')data.batteryDischargeCurrent=d.batteryDischargeA;}
   if(site==='arrayan'&&bounded(d.batteryPercent,0,100)) data.batteryCapacity=d.batteryPercent;
   if(/^[A-Z]$/.test(row.frames?.QMOD||''))data.workMode=row.frames.QMOD;
   const base=tokens(row.frames?.QPIGS), dual=tokens(row.frames?.QPIGS2);

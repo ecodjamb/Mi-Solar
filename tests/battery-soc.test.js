@@ -274,6 +274,15 @@ const originalFetch = globalThis.fetch;
 const ledger = [];
 Object.assign(process.env, { SUPABASE_URL:'https://example.invalid', SUPABASE_PUBLISHABLE_KEY:'test', MISOLAR_DB_KEY:'test' });
 globalThis.fetch = async (_url, opts) => {
+  if(String(_url).includes('/rpc/misolar_pm_soc_isolar'))return Response.json(false);
+  if(String(_url).includes('/pm_soc_v4_control')) {
+    const old=ledger.at(-1);
+    return Response.json(old?[{started_at:new Date(old.state.time).toISOString(),state:{
+      at:old.state.time,grossWh:11520,anchorAt:old.state.time,lastObservedAt:old.state.time,source:'esp1',power:0,voltage:27.4,
+      floatMs:600000,discharged:false,chargedAfterDischargeWh:0,syncCount:1,profile:{day:200,night:600},lastDischargeAt:null,lastDischargeW:0,
+      inWh:0,outWh:0,estimatedWh:0,espMs:0,isoMs:0,gapMs:0,day:'2026-12-31',todayInWh:0,todayOutWh:0,todayEstimatedWh:0,totalInWh:0,totalOutWh:0
+    }}]:[]);
+  }
   if (opts.method !== 'POST') return Response.json(ledger.length ? [structuredClone(ledger.at(-1))] : []);
   const row = JSON.parse(opts.body);
   if (ledger.some((p) => p.revision === row.revision)) return Response.json([]);
@@ -282,14 +291,14 @@ globalThis.fetch = async (_url, opts) => {
 };
 try {
   const site = {id:3,device_sn:'96322507118828'};
-  const raw = { ...sample(0,27.4,0), time:{sampled_at_utc:new Date(Date.now()-600_000).toISOString()} };
+  const raw = { ...sample(0,27.4,0), time:{sampled_at_utc:new Date(Date.now()-60_000).toISOString()} };
   await Promise.all([recordBatterySoc(site,raw,'isolar'),recordBatterySoc(site,raw,'watchpower')]);
   assert.equal(ledger.length,1);
   assert.equal((await batterySocSnapshot()).telemetry.batterySoc,100);
   const comparison = await batterySocSnapshot(false,true);
   assert.equal(comparison.telemetry.batteryEnergySoc,100);
   assert.equal(comparison.telemetry.batteryEnergyAvailableWh,9216);
-  assert.equal(Object.hasOwn((await batterySocSnapshot()).telemetry,'batteryEnergySoc'),false,'Las rutas que no solicitan la comparación quedan intactas');
+  assert.equal((await batterySocSnapshot()).telemetry.batterySocScale,'usable','El SOC útil es la referencia primaria en todas las rutas');
   await assert.rejects(() => configureBatterySoc({action:'manual',soc:22},'test'), /flotación/);
   await assert.rejects(() => configureBatterySoc({action:'rest'},'test'), /flotación/);
   const canonical = await presentBatteryCanonical(site.id,raw);
@@ -304,10 +313,10 @@ try {
   assert.equal((await presentBatteryCanonical(2,raw)),raw);
   await recordBatterySoc({id:2,device_sn:'96342509120972'},raw,'isolar');
   assert.equal(ledger.length,1);
-  await configureBatterySoc({action:'settings',settings:{...DEFAULT_SOC, reserve:21}},'test');
+  await assert.rejects(()=>configureBatterySoc({action:'settings',settings:{...DEFAULT_SOC, reserve:21}},'test'),/Base SOC útil fija/);
   assert.equal((await batterySocSnapshot()).telemetry.batterySoc,100);
   await configureBatterySoc({action:'settings',settings:{...DEFAULT_SOC,effectiveAh:420}},'test');
-  assert.equal((await batterySocSnapshot()).telemetry.batterySoc,null);
+  assert.equal((await batterySocSnapshot()).telemetry.batterySoc,100);
   assert.equal(presentSocRow({batteryCapacity:93,soc:93},null).batteryCapacity,null);
   assert.equal(Object.hasOwn(presentSocRow({soc:93},null),'soc'),false);
 } finally {

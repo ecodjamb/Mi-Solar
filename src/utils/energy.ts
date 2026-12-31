@@ -94,7 +94,7 @@ export const solarSystemToLoadPower=(d:Record<string,unknown>)=>{const allocatio
 export const batteryChargePower=(d:Record<string,unknown>)=>firstNumber(d,[...KEYS.chargePower]);
 export const batteryDischargePower=(d:Record<string,unknown>)=>firstNumber(d,[...KEYS.dischargePower]);
 export const batterySoc=(d:Record<string,unknown>)=>Object.hasOwn(d,'batterySocCalculated') && d.batterySocCalculated == null
-  ? Number.NaN : firstNumber(d,[...KEYS.soc]);
+  ? Number.NaN : d.batterySocScale==='usable'&&typeof d.batteryDisplaySoc==='number'?d.batteryDisplaySoc:firstNumber(d,[...KEYS.soc]);
 export const batteryVoltage=(d:Record<string,unknown>)=>firstNumber(d,[...KEYS.batteryVoltage]);
 export const batteryCurrent=(d:Record<string,unknown>)=>firstNumber(d,[...KEYS.batteryCurrent]);
 

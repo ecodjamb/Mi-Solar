@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { findSiteId, rest } from './archive.js';
 import { liveEsp1Sample } from './esp1Live.js';
+import { advanceUsefulSoc } from './usableSocStore.js';
 
 const queries = new Set(['QPIGS', 'QPIGS2', 'QPIRI', 'QMOD', 'QPIWS', 'QPI', 'QID', 'QVFW', 'QVFW2', 'QVFW3', 'QFLAG', 'QBOOT', 'QT', 'QDI', 'QET', 'QMCHGCR', 'QMUCHGCR', 'QOPM']);
 const metrics = ['gridVoltageV','gridFrequencyHz','outputVoltageV','outputFrequencyHz','outputApparentVA','outputActiveW','outputLoadPercent','busVoltageV','batteryVoltageV','batteryChargeA','batteryPercent','heatsinkTempC','pvInputA','pvInputV','batteryVoltageFromSccV','batteryDischargeA'];
@@ -58,6 +59,9 @@ export async function saveEsp1(row, write = rest) {
   });
   if (result?.ok!==true||result.archived!==true||typeof result.duplicate!=='boolean')
     throw Object.assign(new Error('Archivo ESP32-1 no disponible.'), { status: 503 });
+  if(row.installation==='puerto-montt'&&result.socDue===true) {
+    try { await advanceUsefulSoc(write); } catch(error) { console.error('[PM SOC] No se pudo actualizar; se reintentará con el siguiente dato.',String(error?.message||error)); }
+  }
   return {ok:true,duplicate:result.duplicate,archived:true,...(row.backup?{backupArchived:true}:{})};
 }
 

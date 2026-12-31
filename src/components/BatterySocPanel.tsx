@@ -28,11 +28,11 @@ const methods: Record<string, string> = {
   'awaiting-float': 'Esperando flotación para fijar la base al 100 %',
   'voltage-initial': 'Estimación inicial por voltaje', 'voltage-only': 'Estimación progresiva por voltaje sin corriente',
   'rest-voltage': 'Corrección por voltaje en reposo', 'coulomb': 'Integración de corriente DC', 'held': 'Último valor conservado',
-  'full': 'Carga completa confirmada', 'manual': 'Calibración manual', 'unavailable': 'Sin datos suficientes'
+  'energy-usable':'Integración de energía útil ESP1 / iSolar', 'full': 'Carga completa confirmada', 'manual': 'Calibración manual', 'unavailable': 'Sin datos suficientes'
 };
 const when = (x: unknown) => typeof x === 'string' ? new Date(x).toLocaleString('es-CL', { timeZone: 'America/Santiago' }) : '—';
 const val = (x: unknown, unit = '', divisor = 1) => typeof x === 'number'
-  ? `${(x/divisor).toLocaleString('es-CL', { maximumFractionDigits: 2 })}${unit ? ' '+unit : ''}` : '—';
+  ? `${(x/divisor).toLocaleString('es-CL', { maximumFractionDigits: unit==='%'||unit==='pp'?0:2 })}${unit ? ' '+unit : ''}` : '—';
 const autonomy = (x: unknown) => x == null ? 'No aplicable' : val(x,'min');
 const phases: Record<string,string> = {
   synchronized: 'SOC sincronizado al 100 %', 'float-confirmed': 'Flotación confirmada', 'float-pending': 'Flotación pendiente de confirmación',
@@ -48,11 +48,11 @@ function options(points: Point[], series: [string, string][], unit: string, divi
     tooltip: { trigger: 'axis', confine: true }, legend: { type: 'scroll', textStyle: { color: '#c5d6df' } },
     grid: { top: 40, left: 55, right: 20, bottom: 57 },
     xAxis: { type: 'time', axisLabel: { color: '#b3c7d0' } },
-    yAxis: { type: 'value', name: unit, axisLabel: { color: '#b3c7d0' } },
+    yAxis: { type: 'value', name: unit, ...(unit==='%'?{minInterval:1}:{}), axisLabel: { color: '#b3c7d0' } },
     dataZoom: [{ type: 'inside', zoomOnMouseWheel: 'ctrl' }, { type: 'slider', height: 15, bottom: 6 }],
     series: series.map(([name, field]) => ({ type: field === 'sync' ? 'scatter' : 'line', name,
       showSymbol: field === 'sync', symbolSize: 10,
-      data: points.map((p) => [p.at, typeof p[field] === 'number' ? p[field]/divisor : null]) }))
+      data: points.map((p) => [p.at, typeof p[field] === 'number' ? (unit==='%'?Math.round(p[field]/divisor):p[field]/divisor) : null]) }))
   };
 }
 
@@ -68,7 +68,9 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     setData(next);
     setDraft(next.settings);
   }
-  useEffect(() => { void load().catch((e: Error) => setStatus(e.message)); }, [path]);
+  useEffect(() => { void load().catch((e: Error) => setStatus(e.message));
+    const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void api<Payload>(`${path}/history`).then(setData).catch(()=>{});},60000);
+    return()=>window.clearInterval(timer); }, [path]);
   async function save(action: 'settings' | 'restore') {
     if (busy) return;
     setBusy(true);
@@ -85,7 +87,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
   const charts = useMemo(() => data && chartsOpen ? [
     options(data.points.map((p) => ({ ...p, sync: p.batteryCalibrationEvent === 'full' ? 100 : null,
       float: ['synchronized','float-confirmed'].includes(String(p.batteryFloatState)) ? 100 : null })),
-      [['SOC por energía · Wh','batteryEnergySoc'],['Referencia por Ah','batterySocCalculated'],['Voltronic (diagnóstico)','batterySocInverter'],['Voltaje directo','batterySocVoltage'],
+      [['SOC por energía · Wh','batteryEnergySoc'],['Referencia física por Ah','batterySocAh'],['Voltronic (diagnóstico)','batterySocInverter'],['Voltaje directo','batterySocVoltage'],
         ['Voltaje compensado','batterySocCompensated'],['Sincronización','sync'],['Flotación confirmada','float']], '%'),
     options(data.points, [['Voltaje','batteryVoltage'],['Promedio','batteryVoltageAverage'],['Compensado','batteryVoltageCompensated']], 'V'),
     options(data.points, [['Corriente DC','batteryCurrent']], 'A'),
@@ -101,7 +103,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     ['SOC original (diagnóstico)', val(d.batterySocInverter,'%')], ['Diferencia Mi Solar − Voltronic', val(d.batterySocDifference,'pp')],
     ['SOC por voltaje compensado', val(d.batterySocCompensated,'%')],
     ['Estado', ({ charging: 'Cargando', discharging: 'Descargando', rest: 'Reposo', unknown: 'Desconocido' })[String(d.batteryState)] || '—'],
-    ['Confianza', ({ high: 'Alta', medium: 'Media', low: 'Baja', insufficient: 'Datos insuficientes' })[String(d.batterySocConfidence)] || '—'],
+    ['Confianza', ({ high: 'Alta', medium: 'Media', estimated:'Estimada', low: 'Baja', insufficient: 'Datos insuficientes' })[String(d.batterySocConfidence)] || '—'],
     ['Método', methods[String(d.batterySocMethod)] || '—'], ['Voltaje', val(d.batteryVoltage,'V')],
     ['Voltaje promedio', val(d.batteryVoltageAverage,'V')],
     ['Corriente de entrada', val(typeof d.batteryCurrent === 'number' ? Math.max(0,-d.batteryCurrent) : null,'A')],
@@ -136,7 +138,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     {!d && !status && <p>Cargando SOC…</p>}
     {d && <section aria-label="Comparación de batería por energía">
       <h3>Saldo por energía desde la última flotación</h3>
-      <p>El porcentaje visible usa este saldo en Wh. Parte de {val(d.batteryEnergyReferenceWh,'kWh',1000)} y acredita el {val(typeof d.batteryEnergyChargeEfficiency === 'number' ? d.batteryEnergyChargeEfficiency * 100 : null,'%')} de cada recarga. Son referencias ajustables, no mediciones de capacidad o eficiencia.</p>
+      <p>El SOC útil (0–100 %) excluye la reserva de 2.304 Wh. Parte de {val(d.batteryEnergyReferenceWh,'kWh',1000)} y acredita el {val(typeof d.batteryEnergyChargeEfficiency === 'number' ? d.batteryEnergyChargeEfficiency * 100 : null,'%')} de cada recarga. Son referencias nominales, no mediciones de capacidad o eficiencia.</p>
       {d.batteryEnergyStatus === 'awaiting-float' && <p>Esperando flotación válida para iniciar el saldo por energía. Si hay un saldo por Ah, se muestra como referencia mientras tanto.</p>}
       {d.batteryEnergyGapProvisional === true && <p>Sin potencia reciente: se descuenta una estimación provisional con un margen del 30 % y no se acredita recarga.</p>}
       {d.batteryEnergyStatus === 'stale' && d.batteryEnergyGapProvisional !== true && <p>Lectura atrasada: se conserva el último saldo disponible.</p>}
@@ -144,14 +146,15 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
         <p>El ciclo conserva {val(d.batteryEnergyGapUnfilledMinutes,'min')} de huecos anteriores sin reconstruir.</p>}
       <dl>
         <div><dt>SOC por energía · Wh</dt><dd>{val(d.batteryEnergySoc,'%')}</dd></div>
-        <div><dt>Referencia por Ah</dt><dd>{val(d.batterySoc,'%')}</dd></div>
-        <div><dt>Diferencia · Wh menos Ah</dt><dd>{val(d.batteryEnergyDifferencePp,'pp')}</dd></div>
+        <div><dt>Referencia física por Ah (diagnóstico)</dt><dd>{val(d.batterySocAh,'%')}</dd></div>
+        <div><dt>Diferencia · escala útil Wh menos Ah convertido</dt><dd>{val(d.batteryEnergyDifferencePp,'pp')}</dd></div>
         <div><dt>Energía restante estimada por Wh</dt><dd>{val(d.batteryEnergyRemainingWh,'kWh',1000)}</dd></div>
         <div><dt>Disponible sobre la reserva · estimación por Wh</dt><dd>{val(d.batteryEnergyAvailableWh,'kWh',1000)}</dd></div>
         <div><dt>Desde la flotación · descargada / recargada</dt><dd>{val(d.batteryEnergyDeliveredWh,'Wh')} / {val(d.batteryEnergyEnteredWh,'Wh')}</dd></div>
         <div><dt>Descarga estimada por cortes</dt><dd>{val(d.batteryEnergyGapEstimatedWh,'Wh')} · {val(d.batteryEnergyGapFilledMinutes,'min')}</dd></div>
         {d.batteryEnergyGapProvisional === true && <div><dt>Autonomía estimada hasta la reserva</dt><dd>{autonomy(d.batteryEnergyGapAutonomyMinutes)}</dd></div>}
         <div><dt>Última flotación base</dt><dd>{when(d.batteryFloatBaseAt)}</dd></div>
+        <div><dt>Minutos ESP1 / iSolar</dt><dd>{val(d.batteryEsp1Minutes,'min')} / {val(d.batteryISolarMinutes,'min')}</dd></div>
         <div><dt>Tiempo con potencia estimada</dt><dd>{val(d.batteryEnergyEstimatedPowerMinutes,'min')}</dd></div>
         <div><dt>Ciclos registrados de flotación a flotación</dt><dd>{val(d.batteryEnergyCompletedCount)}</dd></div>
       </dl>
@@ -164,7 +167,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     </section>}
     {d && <dl>{stats.map(([label, value], index) => <div key={label} className={label === usableBatteryEnergyLabel ? 'battery-reserve-highlight' : index < 2 && d.batterySocWarning ? 'soc-tone-red' : ''}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
     {d && <div><strong>Regla de sincronización al 100 %</strong>
-      <p>Flotación a {val(data?.settings.floatV,'V')} (±{val(data?.settings.floatToleranceV,'V')}) y exactamente 0 A medidos. Después de descargar, un 0 A aislado no reinicia el saldo: tiene que haberse registrado una recarga.</p>
+      <p>Flotación a {val(data?.settings.floatV,'V')} (±{val(data?.settings.floatToleranceV,'V')}) y exactamente 0 A medidos. Se exigen diez minutos continuos de flotación con energía de alimentación y una recarga previa medida después de descargar. Un cero aislado o un corte no reinicia el saldo.</p>
       {Array.isArray(d.batteryFloatMissing) && d.batteryFloatMissing.length > 0 &&
         <p>Por confirmar: {d.batteryFloatMissing.map((condition) => conditions[String(condition)]).filter(Boolean).join(', ')}.</p>}
     </div>}
@@ -186,8 +189,8 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
       </Suspense>
     </details>}
     {draft && <details><summary>Configuración SOC Mi Solar</summary>
-      <p>Los ajustes se aplican a la estimación de Mi Solar. Reserva de autonomía: {draft.reserve} %.</p>
-      <div className="soc-inputs">{Object.entries(labels).map(([key, label]) => <label key={key}>{label}<input type="number" step="any" disabled={!canManage || busy} value={Number.isFinite(draft[key]) ? Number(draft[key]) : ''} onChange={(e) => setDraft({ ...draft, [key]: e.target.valueAsNumber })}/></label>)}</div>
+      <p>Base útil fija: 9.216 Wh. Los demás ajustes se conservan para el diagnóstico anterior por Ah.</p>
+      <div className="soc-inputs">{Object.entries(labels).map(([key, label]) => <label key={key}>{label}<input type="number" step="any" disabled={!canManage || busy || ['nominalWh','reserve','energyChargeEfficiency','floatV'].includes(key)} value={Number.isFinite(draft[key]) ? Number(draft[key]) : ''} onChange={(e) => setDraft({ ...draft, [key]: e.target.valueAsNumber })}/></label>)}</div>
       <h3>Curva de referencia</h3>
       <div className="soc-inputs">{draft.curve.map(([soc, voltage], i) => <div key={i}>
         <label>SOC (%)<input type="number" step="any" disabled={!canManage || busy} value={soc} onChange={(e) => setDraft({ ...draft, curve: draft.curve.map((point, j) => i === j ? [e.target.valueAsNumber, voltage] : point) })}/></label>
