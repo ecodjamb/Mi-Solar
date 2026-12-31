@@ -70,7 +70,7 @@ const checkMonitor1Soc = (display, method, expected, stale = false) => {
   for (const field of ['batteryCapacity','batterySoc','batterySocCalculated']) assert.equal(result[field],expected,field);
   assert.equal(result.batteryDataStale,stale);
 };
-checkMonitor1Soc(61.25,'wh',61.25);
+checkMonitor1Soc(61.25,'wh',61);
 checkMonitor1Soc(0,'wh',0);
 checkMonitor1Soc(42,'wh',42,true); // retain the conservative value with its separate freshness flag
 checkMonitor1Soc(74,'ah',null); // don't silently fall back to the earlier calculation

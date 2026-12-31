@@ -233,7 +233,7 @@ function Node({ className, icon: Icon, indicator, title, showTitle = true, value
 }
 
 export default function SimpleEnergyFlow({ data: sample, history, today, gridLabel='Red activa',pvCountOverride,historical=false,dateLabel,liveStatus='Esperando datos',unavailableMessage,hideHeader=false,presentationMode=false,outputPriorityOverride=null,batteryBank=null,inverterProfile=null,daySolarPotentialKwh=null }: { data: Realtime; history: HistoryRow[]; today: DailyEnergy; gridLabel?:string;pvCountOverride?:1|2;historical?:boolean;dateLabel?:string;liveStatus?:string;unavailableMessage?:string;hideHeader?:boolean;presentationMode?:boolean;outputPriorityOverride?:string|null;batteryBank?:BatteryBank|null;inverterProfile?:InverterProfile|null;daySolarPotentialKwh?:number|null }) {
-  const data=unavailableMessage?{}:sample;
+  const data=unavailableMessage&&sample.batterySocScale!=='usable'?{}:sample;
   const p1 = pvPower(data, 1), p2 = pvPower(data, 2), solar = p1 + p2;
   const load = loadPower(data), rawGrid = gridPower(data), gridState=gridUsage(data), grid = effectiveGridPower(data);
   const charge = batteryChargePower(data), discharge = batteryDischargePower(data);
@@ -244,7 +244,7 @@ export default function SimpleEnergyFlow({ data: sample, history, today, gridLab
     : typeof data.batteryDisplayGapEstimatedWh === 'number' && data.batteryDisplayGapEstimatedWh > 0 ? 'Saldo estimado · margen por cortes'
       : 'Saldo estimado · faltan muestras';
   const soc = estimatedSoc && typeof data.batteryDisplaySoc === 'number' ? data.batteryDisplaySoc : batterySoc(data);
-  const socLabel = Number.isFinite(soc) ? `${estimatedSoc ? (soc === 100 ? '100' : Math.min(soc,99.99).toLocaleString('es-CL', { maximumFractionDigits: 2 })) : soc.toFixed(0)}%` : '—';
+  const socLabel = Number.isFinite(soc) ? `${Math.round(soc)}%` : '—';
   const remainingWh = data.batteryDisplayEnergyRemainingWh ?? data.batteryRemainingWh;
   const availableWh = data.batteryDisplayEnergyAvailableWh ?? data.batteryAvailableWh;
   const remainingEnergy = typeof remainingWh === 'number' && Number.isFinite(remainingWh) && remainingWh >= 0
@@ -298,14 +298,14 @@ export default function SimpleEnergyFlow({ data: sample, history, today, gridLab
 
   const batteryDetails: Detail[] = [
     ...(estimatedSoc || batteryBank ? [{ label: usableBatteryEnergyLabel, value: availableEnergy ?? 'Sin dato', highlight: true }] : []),
-    { label: 'Estado de carga', value: Number.isFinite(soc) ? estimatedSoc ? socLabel : `${soc.toFixed(1)} %` : 'Sin estimación disponible' },
+    { label: 'Estado de carga', value: Number.isFinite(soc) ? estimatedSoc ? socLabel : `${soc.toFixed(0)} %` : 'Sin estimación disponible' },
     ...(estimatedSoc ? [
-      { label: 'Origen', value: data.batteryDisplaySocMethod === 'wh' ? 'Mi Solar · balance de energía (Wh)' : 'Mi Solar · saldo por Ah' },
+      { label: 'Origen', value: data.batteryDisplaySocMethod === 'wh' ? 'Mi Solar · energía útil (Wh)' : 'Mi Solar · saldo por Ah' },
       { label: 'Última flotación base', value: floatBaseLabel },
       ...(data.batteryDisplayEnergyIncomplete ? [{ label: 'Cobertura de energía', value: batteryCoverage }] : []),
       { label: 'Energía restante en el banco', value: remainingEnergy ?? 'No disponible' },
       { label: 'Voltaje promedio', value: measurement(['batteryVoltageAverage'], 2, 'V') },
-      { label: 'Confianza', value: ({ high: 'Alta', medium: 'Media', low: 'Baja', insufficient: 'Datos insuficientes' })[String(data.batterySocConfidence)] || 'No disponible' },
+      { label: 'Confianza', value: ({ high: 'Alta', medium: 'Media', estimated:'Estimada', low: 'Baja', insufficient: 'Datos insuficientes' })[String(data.batterySocConfidence)] || 'No disponible' },
       { label: 'Última medición SOC', value: typeof data.batterySocLastUpdate === 'string' ? new Date(data.batterySocLastUpdate).toLocaleString('es-CL', { timeZone: 'America/Santiago' }) : 'Sin dato' },
       { label: 'Calibración', value: data.batteryDataStale ? 'Dato desactualizado' : data.batterySocPendingCalibration ? 'Pendiente' : 'Registrada' }
     ] : []),
@@ -321,10 +321,10 @@ export default function SimpleEnergyFlow({ data: sample, history, today, gridLab
       { label: 'Capacidad utilizable total', value: `${batteryBank.usableKwh.toLocaleString('es-CL')} kWh` },
       { label: 'Energía total restante en el banco', value: bankEnergy ? formatBatteryKwh(bankEnergy.remainingKwh) : 'Sin dato' },
       { label: 'Reserva de referencia del banco (no es un ajuste del inversor)', value: formatBatteryKwh(Math.max(0, batteryBank.nominalKwh - batteryBank.usableKwh)) },
-      { label: 'SOC inicial del día', value: batteryConsistency.startSoc == null ? 'No disponible' : `${batteryConsistency.startSoc.toFixed(1)} %` },
+      { label: 'SOC inicial del día', value: batteryConsistency.startSoc == null ? 'No disponible' : `${batteryConsistency.startSoc.toFixed(0)} %` },
       { label: 'Saldo cargado del día', value: `${batteryConsistency.netTodayKwh.toLocaleString('es-CL', { maximumFractionDigits: 2 })} kWh` },
-      { label: 'SOC esperado por balance', value: batteryConsistency.expectedSoc == null ? 'Pendiente' : `${batteryConsistency.expectedSoc.toFixed(1)} %` },
-      { label: 'Diferencia no conciliada', value: batteryConsistency.differenceKwh == null ? 'Pendiente' : `${Math.abs(batteryConsistency.differenceKwh).toLocaleString('es-CL', { maximumFractionDigits: 2 })} kWh (${Math.abs(batteryConsistency.differenceSocPoints || 0).toFixed(1)} pp)` },
+      { label: 'SOC esperado por balance', value: batteryConsistency.expectedSoc == null ? 'Pendiente' : `${batteryConsistency.expectedSoc.toFixed(0)} %` },
+      { label: 'Diferencia no conciliada', value: batteryConsistency.differenceKwh == null ? 'Pendiente' : `${Math.abs(batteryConsistency.differenceKwh).toLocaleString('es-CL', { maximumFractionDigits: 2 })} kWh (${Math.abs(batteryConsistency.differenceSocPoints || 0).toFixed(0)} pp)` },
       { label: 'Margen aceptado', value: '±5 puntos de SOC' }
     ] : [])
   ];
@@ -388,15 +388,16 @@ export default function SimpleEnergyFlow({ data: sample, history, today, gridLab
     <div className="simple-energy-flow">
       <Node className="simple-solar" icon={PanelsTopLeft} title={pvCount === 2 ? 'Paneles · PV1 + PV2' : 'Paneles'} value={!unavailableMessage&&(pv1Known||(pvCount===2&&pv2Known))?watts(solar):'—'} status={unavailableMessage?'Sin datos':solarStatus} accumulated={<><span>Hoy: {kwh(today.solar)} · PV1 {kwh(today.pv1)}{pvCount === 2 ? ` · PV2 ${kwh(today.pv2)}` : ''}</span>{daySolarPotentialKwh!=null?<small>Producción prevista hoy: <b>{kwh(daySolarPotentialKwh)}</b></small>:null}</>} details={unavailableMessage?[]:solarDetails}/>
       <Node className={`simple-battery${presentationMode ? '' : ' is-home-battery'}${estimatedSoc ? ' has-precise-soc' : ''}${socTone ? ` soc-tone-${socTone}` : ''}`}
-        indicator={unavailableMessage?<Battery aria-hidden="true"/>:<BatterySocIcon soc={soc}/>} title="Batería" showTitle={presentationMode} value={socLabel}
+        indicator={!Number.isFinite(soc)?<Battery aria-hidden="true"/>:<BatterySocIcon soc={soc}/>} title="Batería" showTitle={presentationMode} value={socLabel}
         subtitle={presentationMode ? batteryEnergyLabel : undefined}
-        status={unavailableMessage?'Sin datos':data.batteryDataStale ? 'SOC desactualizado' : batteryStatus}
+        status={data.batteryDataStale&&Number.isFinite(soc)?'SOC estimado · sin señal':unavailableMessage?'Sin datos':batteryStatus}
         accumulated={<>
           <span>Hoy: cargada {kwh(today.charge)} · entregada {kwh(today.discharge)}</span>
           {!presentationMode && batteryEnergyLabel && <div className="home-battery-energy battery-reserve-highlight">
             <span className="home-battery-energy-value">{batteryEnergyLabel}</span><span>Energía útil restante</span>
           </div>}
           {estimatedSoc && <small>Última flotación base · {floatBaseLabel}</small>}
+          {data.batterySocScale==='usable' && <small>SOC útil · {({high:'ESP1',medium:'Respaldo iSolar',estimated:'Estimado',low:'Confianza baja'} as Record<string,string>)[String(data.batterySocConfidence)]||'Sin datos'}</small>}
           {data.batteryDisplayEnergyIncomplete === true && <small>{batteryCoverage}</small>}
           {presentationMode && batteryConsistency && batteryBank && <BatteryConsistencyBadge check={batteryConsistency} bank={batteryBank}/>}
         </>} details={unavailableMessage?[]:batteryDetails}/>

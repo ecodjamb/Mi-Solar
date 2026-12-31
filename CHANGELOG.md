@@ -1,3 +1,9 @@
+# Mi Solar v8.81.27
+
+- Puerto Montt: SOC útil 0–100% sobre 9.216 Wh, reserva física 2.304 Wh y recarga al 95%.
+- ESP32-1 prioritario, iSolar de respaldo por intervalo, estimación explícita durante cortes y reconciliación de muestras atrasadas.
+- Balance persistente por minuto, validación de datos, protección contra duplicados y SOC visible siempre entero.
+
 # Mi Solar v8.81.26
 
 - Recupera los respaldos de cinco minutos del ESP32‑1 con la fecha y la instalación originales, sin duplicar lecturas ni sobrescribir i.Solar. En el historial se puede descargar el respaldo del día.
