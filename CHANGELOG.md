@@ -1,3 +1,7 @@
+# Mi Solar v8.81.29
+
+- Puerto Montt: el SOC estimado de 99,9% se muestra como 99%. Solo se muestra 100% tras confirmar la carga completa con el criterio de flotación existente. No se cambian el balance en Wh ni los parámetros del inversor.
+
 # Mi Solar v8.81.28
 
 - El SOC útil de Puerto Montt identifica la fuente del cálculo (ESP32‑1, iSolar o estimación), independientemente de la confianza acumulada.

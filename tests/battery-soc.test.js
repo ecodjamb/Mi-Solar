@@ -278,7 +278,7 @@ globalThis.fetch = async (_url, opts) => {
   if(String(_url).includes('/pm_soc_v4_control')) {
     const old=ledger.at(-1);
     return Response.json(old?[{started_at:new Date(old.state.time).toISOString(),state:{
-      at:old.state.time,grossWh:11520,anchorAt:old.state.time,lastObservedAt:old.state.time,source:'esp1',power:0,voltage:27.4,
+      at:old.state.time,grossWh:11520,anchorAt:old.state.time,fullConfirmedAt:old.state.time,lastObservedAt:old.state.time,source:'esp1',power:0,voltage:27.4,
       floatMs:600000,discharged:false,chargedAfterDischargeWh:0,syncCount:1,profile:{day:200,night:600},lastDischargeAt:null,lastDischargeW:0,
       inWh:0,outWh:0,estimatedWh:0,espMs:0,isoMs:0,gapMs:0,day:'2026-12-31',todayInWh:0,todayOutWh:0,todayEstimatedWh:0,totalInWh:0,totalOutWh:0
     }}]:[]);

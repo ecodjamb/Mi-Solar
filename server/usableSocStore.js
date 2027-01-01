@@ -44,7 +44,7 @@ export function publicUsefulSoc(telemetry) {
   const keys=['batterySocScale','batterySocVersion','batteryDisplaySocMethod','batteryDisplayEnergyAvailableWh',
     'batteryDisplayEnergyRemainingWh','batteryDisplayEnergyIncomplete','batteryDisplayGapEstimatedWh',
     'batteryDisplayGapProvisional','batteryFloatBaseAt','batterySocWarning','batterySocColor','batterySocLastUpdate',
-    'batteryDataStale','batterySocSource','batterySocConfidence','batterySocPendingCalibration',
+    'batteryDataStale','batterySocSource','batterySocConfidence','batterySocPendingCalibration','batterySocFullConfirmed',
     'batteryAvailableWh','batteryUsableCapacityWh','batteryTodayChargeWh','batteryTodayDischargeWh','batteryEnergyStatus','batterySocRecalculating'];
   const soc=displayedPercent(telemetry.batteryDisplaySoc);
   return {...Object.fromEntries(keys.filter(k=>Object.hasOwn(telemetry,k)).map(k=>[k,telemetry[k]])),

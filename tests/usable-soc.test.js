@@ -12,7 +12,9 @@ const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,`${a} != ${b}`);
 const result=(base,esp,iso,target)=>calculateSocCheckpoints(base,esp,iso,start+target).at(-1);
 assert.equal(PM_USABLE_WH,9216);assert.equal(usablePercent(11520),100);assert.equal(usablePercent(2304),0);
 assert.equal(usablePercent(6912),50);assert.equal(usablePercent(1000),0);
-assert.equal(displayedPercent(61.25),61);assert.equal(displayedPercent(99.9),100);assert.equal(displayedPercent(100),100);
+assert.equal(displayedPercent(61.25),61);assert.equal(displayedPercent(99.9),99);assert.equal(displayedPercent(100),100);
+assert.equal(projectUsefulSoc(seed()).batterySocFullConfirmed,false);
+assert.equal(projectUsefulSoc(seed(),start).batteryDisplaySoc,99);
 // 5-second real intervals, measured watt-hours, no double-count with iSolar.
 let esp=samples(0,minute,5000,0,40,25);
 let solar=samples(0,minute,minute,0,80,25);
@@ -59,6 +61,16 @@ b={...b,chargedAfterDischargeWh:100};
 s=result(b,float,[],minute);assert.equal(s.grossWh,8000);
 s=result(b,float,[],11*minute);assert.equal(s.grossWh,11520);assert.equal(s.syncCount,2);
 assert.equal(projectUsefulSoc(s,s.at).batteryDisplayEnergyAvailableWh,9216);
+assert.equal(projectUsefulSoc(s,s.at).batteryDisplaySoc,100);
+assert.equal(projectUsefulSoc(s,s.at).batterySocFullConfirmed,true);
+const full=s;
+const discharged=result(full,samples(11*minute,12*minute,5000,0,4,27.4),[],12*minute);
+assert.equal(projectUsefulSoc(discharged,discharged.at).batteryDisplaySoc,99);
+const refilled=result(discharged,samples(12*minute,13*minute,5000,20,0,27.4),[],13*minute);
+assert.equal(refilled.grossWh,11520);
+assert.equal(projectUsefulSoc(refilled,refilled.at).batteryDisplaySoc,99);
+const noVerifiedActuator=result(b,samples(0,11*minute,5000,0,0,28.6,600,300),[],11*minute);
+assert.equal(noVerifiedActuator.syncCount,1);
 // Signed measured current only; derived or incomplete samples are refused.
 const canonical={battery:{voltage:26,charge_current:10,discharge_current:0},time:{sampled_at_utc:new Date(start).toISOString(),timestamp_valid:true},quality:{}};
 assert.deepEqual(isolarSocPoint(canonical).slice(0,4),[start,26,10,0]);
