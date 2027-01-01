@@ -397,7 +397,7 @@ export default function SimpleEnergyFlow({ data: sample, history, today, gridLab
             <span className="home-battery-energy-value">{batteryEnergyLabel}</span><span>Energía útil restante</span>
           </div>}
           {estimatedSoc && <small>Última flotación base · {floatBaseLabel}</small>}
-          {data.batterySocScale==='usable' && <small>SOC útil · {({high:'ESP1',medium:'Respaldo iSolar',estimated:'Estimado',low:'Confianza baja'} as Record<string,string>)[String(data.batterySocConfidence)]||'Sin datos'}</small>}
+          {data.batterySocScale==='usable' && <small>SOC útil · {data.batterySocSource==='esp1'?'ESP32‑1':data.batterySocSource==='isolar'?'Respaldo iSolar':data.batterySocSource==='estimated'?'Estimado':'Fuente no disponible'}</small>}
           {data.batteryDisplayEnergyIncomplete === true && <small>{batteryCoverage}</small>}
           {presentationMode && batteryConsistency && batteryBank && <BatteryConsistencyBadge check={batteryConsistency} bank={batteryBank}/>}
         </>} details={unavailableMessage?[]:batteryDetails}/>

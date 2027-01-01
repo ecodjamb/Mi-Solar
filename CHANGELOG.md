@@ -1,3 +1,7 @@
+# Mi Solar v8.81.28
+
+- El SOC útil de Puerto Montt identifica la fuente del cálculo (ESP32‑1, iSolar o estimación), independientemente de la confianza acumulada.
+
 # Mi Solar v8.81.27
 
 - Puerto Montt: SOC útil 0–100% sobre 9.216 Wh, reserva física 2.304 Wh y recarga al 95%.
