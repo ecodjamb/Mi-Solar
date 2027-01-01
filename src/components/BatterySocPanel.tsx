@@ -139,6 +139,7 @@ export default function BatterySocPanel({ deviceSn, canManage }: { deviceSn: str
     {d && <section aria-label="Comparación de batería por energía">
       <h3>Saldo por energía desde la última flotación</h3>
       <p>El SOC útil (0–100 %) excluye la reserva de 2.304 Wh. Parte de {val(d.batteryEnergyReferenceWh,'kWh',1000)} y acredita el {val(typeof d.batteryEnergyChargeEfficiency === 'number' ? d.batteryEnergyChargeEfficiency * 100 : null,'%')} de cada recarga. Son referencias nominales, no mediciones de capacidad o eficiencia.</p>
+      {d.batterySocFullConfirmed === false && d.batteryDisplaySoc === 99 && <p>Carga completa por confirmar. Alcanzar el tope estimado en Wh no confirma el 100 %.</p>}
       {d.batteryEnergyStatus === 'awaiting-float' && <p>Esperando flotación válida para iniciar el saldo por energía. Si hay un saldo por Ah, se muestra como referencia mientras tanto.</p>}
       {d.batteryEnergyGapProvisional === true && <p>Sin potencia reciente: se descuenta una estimación provisional con un margen del 30 % y no se acredita recarga.</p>}
       {d.batteryEnergyStatus === 'stale' && d.batteryEnergyGapProvisional !== true && <p>Lectura atrasada: se conserva el último saldo disponible.</p>}

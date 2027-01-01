@@ -21,7 +21,8 @@ export function usablePercent(gross) {
   return finite(gross) ? clamp((gross-PM_RESERVE_WH)/PM_USABLE_WH*100,0,100) : null;
 }
 export function displayedPercent(value) {
-  return finite(value) ? Math.round(clamp(value,0,100)) : null;
+  // A rounded estimate below the ceiling must never look like a confirmed full bank.
+  return finite(value) ? value === 100 ? 100 : Math.min(99, Math.round(clamp(value,0,100))) : null;
 }
 
 // Compact stored sample: [epoch ms, voltage, charge A, discharge A, PV W,
@@ -118,7 +119,7 @@ function apply(s,start,end,segment) {
   if(floatSample(segment.a)&&floatSample(segment.b)&&a===0&&b===0){
     s.floatMs+=ms;
     if(s.floatMs>=10*MIN && s.discharged && s.chargedAfterDischargeWh>=10){
-      s.grossWh=PM_CAPACITY_WH;s.anchorAt=end;s.syncCount++;
+      s.grossWh=PM_CAPACITY_WH;s.anchorAt=end;s.fullConfirmedAt=end;s.syncCount++;
       s.inWh=0;s.outWh=0;s.estimatedWh=0;s.espMs=0;s.isoMs=0;s.gapMs=0;
       s.discharged=false;s.chargedAfterDischargeWh=0;
     }
@@ -162,10 +163,14 @@ export function projectUsefulSoc(s,now=Date.now(),historical=false) {
   const gross=clamp(s.grossWh-provisionalWh,0,PM_CAPACITY_WH);
   const available=Math.max(0,gross-PM_RESERVE_WH);
   const soc=usablePercent(gross), stale=openMs>0||(!historical&&now-(s.lastObservedAt??0)>ISOLAR_INTERVAL_MS);
+  const fullConfirmed=soc===100 && !stale && !s.discharged &&
+    finite(s.fullConfirmedAt) && s.fullConfirmedAt===s.anchorAt;
+  const displayedSoc=fullConfirmed?100:Math.min(99,displayedPercent(soc));
   const quality=stale?'low':s.gapMs>0?'estimated':s.isoMs>0?'medium':'high';
   const power=s.power;
-  return {batterySoc:soc,batterySocCalculated:soc,batteryDisplaySoc:soc,batteryDisplaySocMethod:'wh',
-    batterySocVersion:PM_SOC_VERSION,batterySocScale:'usable',batteryEnergySoc:soc,
+  return {batterySoc:displayedSoc,batterySocCalculated:displayedSoc,batteryDisplaySoc:displayedSoc,batteryDisplaySocMethod:'wh',
+    batterySocFullConfirmed:fullConfirmed,
+    batterySocVersion:PM_SOC_VERSION,batterySocScale:'usable',batteryEnergySoc:displayedSoc,
     batteryDisplayEnergyAvailableWh:available,batteryDisplayEnergyRemainingWh:gross,
     batteryEnergyRemainingWh:gross,batteryEnergyAvailableWh:available,batteryEnergyReferenceWh:PM_USABLE_WH,
     batteryCapacityWh:PM_CAPACITY_WH,batteryUsableCapacityWh:PM_USABLE_WH,
